@@ -6,3 +6,7 @@ tac75-specs/repos/
 tac75-specs/firmware-oficial/
 tac75-specs/datasheets/
 plano/referencias/
+
+# Compilador do firmware, instalado por firmware/README.md.
+.ferramentas/
+.pio/

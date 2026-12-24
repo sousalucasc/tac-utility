@@ -59,11 +59,30 @@ profundidade = curva[tipo de switch][posição]
 | Curva | Tipos que a usam | Máximo |
 |---:|---|---:|
 | 0 | 0 (Gateron, o seu) e os não reconhecidos | 3,50 mm |
-| 1 a 6 | Outros tipos listados pela Akko | 3,45 a 3,55 mm |
+| 1 | 1, 2, 3, 9 (Kailh Magnetic Jade) | 3,55 mm |
+| 2 | 5, 10 (TTC King) | 3,45 mm |
+| 3 | 6 (Ketai) | 3,50 mm |
+| 4 | 24 (Akko Astrolink) | 3,50 mm |
+| 5 | 8 (Magnetic White) | 3,50 mm |
+| 6 | 4, 11 (Uranus) | 3,45 mm |
 
 **Nenhuma curva chega a 4,0 mm.** Para os Lekker Tikken, os milímetros mostrados são nominais: o curso inteiro é comprimido em 3,50 mm e a forma da curva pode não ser a do seu ímã. Trocar o tipo de switch no driver não cria um perfil de 4 mm. As curvas estão em [dados/curvas-switch-v502.csv](dados/curvas-switch-v502.csv).
 
-A sua B parou em 3,30 a 3,46 mm. Isso indica que ela não alcançou o fundo gravado na calibração. Recalibrar pode ajudar.
+### O fundo se move sozinho [código, 5.02]
+
+A cada varredura de cada tecla (rotina `0x0800DCB8`):
+
+```text
+fundo em uso = o mais fundo entre: fundo calibrado, leitura mais funda deste aperto
+com a tecla solta de novo: fundo em uso = fundo calibrado
+```
+
+- Bater a tecla passa do ponto em que ela assenta. A batida vira o fundo, e a tecla parada no fim do curso marca menos que 3,50 mm.
+- O mesmo acontece se a calibração foi feita com mais força que o uso normal: nela também vale a leitura mais funda.
+- **Nenhum ajuste desliga isso.** Um fundo calibrado mais raso faz todo aperto tocar 3,50 mm, mas não segura o valor depois da batida.
+- A `libhmk` faz igual, e nela o fundo empurrado só volta ao reiniciar (`matrix_scan`).
+
+A sua B parou em 3,30 a 3,46 mm. As duas causas acima explicam isso; qual delas foi não está medido.
 
 ## Contorno possível, sem trocar o firmware (não testado)
 

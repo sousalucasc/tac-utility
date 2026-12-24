@@ -53,7 +53,7 @@ O demo é de um teclado de 60%, com 5 linhas. O seu tem 6 linhas e 83 teclas. Pa
 | Teclas Avançadas | SOCD, DKS, Toggle, Tap-Hold | 8 | [06](referencias/06-teclas-avancadas.jpg) |
 | Definições de RGB | Efeitos e cores por tecla | 8 | [04](referencias/04-rgb.jpg) |
 | Gamepad | Só com o firmware novo | 8 | [07](referencias/07-gamepad.jpg) |
-| Configurações | Taxa de atualização, backup, diagnóstico | 2 | [09](referencias/09-configuracoes.jpg) |
+| Configurações | Diagnóstico; o backup vem com a edição | 2 e 3 | [09](referencias/09-configuracoes.jpg) |
 
 O Wootility não mostra um ajuste de deadzone nas telas que vi. O nosso entra na tela de Ponto de Atuação, com o mesmo estilo de cartão.
 

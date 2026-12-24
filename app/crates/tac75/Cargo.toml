@@ -8,9 +8,12 @@ edition.workspace = true
 captura = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
+device.workspace = true
+futures-util = { version = "0.3", default-features = false }
 gpui.workspace = true
 gpui_platform.workspace = true
 model.workspace = true
 
 [dev-dependencies]
+futures-channel = "0.3"
 gpui = { workspace = true, features = ["test-support"] }

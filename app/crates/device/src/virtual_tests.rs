@@ -1,0 +1,548 @@
+//! O app contra o binário real do firmware próprio, no teclado virtual de
+//! `firmware/testes`. Precisa do firmware compilado, então só roda a pedido:
+//!
+//! `cargo test -p device -- --ignored`
+
+use std::{
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, ChildStdout, Command as Process, Stdio},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use futures_channel::mpsc::UnboundedReceiver;
+use model::{Binding, KeySettings, Layer, Settings, KEYS};
+use proto_hmk::{position, Reply, Request};
+
+use crate::{
+    update::{self, BootLink, Finder, Found, Image, Step, Stock, Target, UpdateError, STOCK_MEMORY},
+    worker, Command, Connection, Connector, Event, Exchange, Firmware, LinkError, Own, ProfileIndex, Snapshot, Stage,
+    WriteError,
+};
+
+const GONE: Reply = [0xEE; 64];
+
+struct Board {
+    process: Child,
+    input: ChildStdin,
+    output: ChildStdout,
+}
+
+impl Drop for Board {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+#[derive(Clone)]
+struct Virtual(Arc<Mutex<Board>>);
+
+impl Virtual {
+    fn new() -> Self {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut process = Process::new(root.join(".ferramentas/venv/Scripts/python.exe"))
+            .arg("servidor.py")
+            .current_dir(root.join("firmware/testes"))
+            .env("PYTHONUTF8", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("teclado virtual: ver firmware/README.md");
+        let (input, output) = (process.stdin.take().unwrap(), process.stdout.take().unwrap());
+        Virtual(Arc::new(Mutex::new(Board { process, input, output })))
+    }
+
+    /// `kind` diz para quem é a mensagem: ver `servidor.py`.
+    fn talk(&self, kind: u8, message: &[u8]) -> Reply {
+        let mut board = self.0.lock().unwrap();
+        let mut packet = [0; 65];
+        packet[0] = kind;
+        packet[1..=message.len()].copy_from_slice(message);
+        board.input.write_all(&packet).unwrap();
+        board.input.flush().unwrap();
+        let mut reply = [0; 64];
+        board.output.read_exact(&mut reply).expect("o teclado virtual caiu");
+        reply
+    }
+
+    /// Põe a tecla em uma profundidade, em unidades do sensor. O fundo é 650.
+    fn hold(&self, label: &str, reading: u16) {
+        let [lo, hi] = reading.to_le_bytes();
+        self.talk(b'C', &[0xF0, position(key(label)), lo, hi]);
+    }
+
+    fn wait(&self, ms: u16) {
+        let [lo, hi] = ms.to_le_bytes();
+        self.talk(b'C', &[0xF2, lo, hi]);
+    }
+
+    fn press(&self, label: &str, peak: u16, settled: u16) {
+        self.hold(label, peak);
+        self.wait(8);
+        self.hold(label, settled);
+        self.wait(100);
+        self.hold(label, 0);
+        self.wait(40);
+    }
+
+    fn is_updating(&self) -> bool {
+        self.talk(b'C', &[0xF3])[0] == 1
+    }
+
+    fn power_cycle(&self) {
+        self.talk(b'C', &[0xF1]);
+    }
+
+    fn read(&self) -> Snapshot {
+        Snapshot::read(&mut Own::new(self.clone())).unwrap()
+    }
+}
+
+impl Exchange for Virtual {
+    fn exchange(&mut self, request: &Request) -> Result<Reply, LinkError> {
+        match self.talk(b'X', &request.encode()[1..]) {
+            GONE => Err(LinkError::Lost),
+            reply => Ok(reply),
+        }
+    }
+}
+
+impl Connector for Virtual {
+    type Keyboard = Own<Virtual>;
+    fn connect(&mut self) -> Result<Own<Virtual>, LinkError> {
+        if self.is_updating() {
+            return Err(LinkError::Updating);
+        }
+        Ok(Own::new(self.clone()))
+    }
+
+    fn finder(&mut self) -> Option<&mut dyn Finder> {
+        Some(self)
+    }
+}
+
+impl Finder for Virtual {
+    fn find(&mut self) -> Result<Found, LinkError> {
+        Ok(match self.is_updating() {
+            true => Found::Updating(Box::new(self.clone())),
+            false => Found::Own(Box::new(self.clone())),
+        })
+    }
+
+    fn is_busy(&mut self) -> bool {
+        false
+    }
+}
+
+impl BootLink for Virtual {
+    fn send(&mut self, packet: &[u8; 64]) -> Result<(), LinkError> {
+        match self.talk(b'S', packet) {
+            GONE => Err(LinkError::Lost),
+            _ => Ok(()),
+        }
+    }
+
+    fn reply(&mut self) -> Result<[u8; 64], LinkError> {
+        Ok(self.talk(b'G', &[]))
+    }
+}
+
+/// O mesmo teclado, antes: com o firmware da Akko.
+struct FromAkko {
+    board: Virtual,
+    memory: Vec<u8>,
+    entered: Arc<Mutex<bool>>,
+}
+
+impl FromAkko {
+    fn new(board: &Virtual) -> Self {
+        // A memória de ajustes da Akko, com a calibração do usuário.
+        let csv = include_str!("../../../../tac75-specs/dados/calibracao-lida-2026-12-24.csv");
+        let mut memory = vec![0; 0x0804_0000 - STOCK_MEMORY];
+        for line in csv.lines().skip(1) {
+            let f: Vec<usize> = line.split(',').map(|v| v.parse().unwrap()).collect();
+            memory[0x9800 + 2 * f[1]..][..2].copy_from_slice(&(f[2] as u16).to_le_bytes());
+        }
+        FromAkko { board: board.clone(), memory, entered: Arc::default() }
+    }
+}
+
+struct FakeStock(Virtual, Vec<u8>, Arc<Mutex<bool>>);
+
+impl Stock for FakeStock {
+    fn memory(&mut self) -> Result<Vec<u8>, LinkError> {
+        Ok(self.1.clone())
+    }
+
+    fn enter_update(&mut self) -> Result<(), LinkError> {
+        *self.2.lock().unwrap() = true;
+        self.0.talk(b'C', &[0xF4]);
+        Err(LinkError::Lost)
+    }
+}
+
+impl Finder for FromAkko {
+    fn find(&mut self) -> Result<Found, LinkError> {
+        if *self.entered.lock().unwrap() {
+            return self.board.find();
+        }
+        Ok(Found::Stock(Box::new(FakeStock(self.board.clone(), self.memory.clone(), self.entered.clone()))))
+    }
+
+    fn is_busy(&mut self) -> bool {
+        false
+    }
+}
+
+fn key(label: &str) -> usize {
+    KEYS.iter().position(|k| k.label == label).unwrap()
+}
+
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct App {
+    connection: Option<Connection>,
+    events: UnboundedReceiver<Event>,
+    _folder: Folder,
+}
+
+impl App {
+    fn open(board: &Virtual, name: &str) -> (Self, Snapshot) {
+        let folder = Folder(std::env::temp_dir().join(format!("tac75-virtual-{}-{name}", std::process::id())));
+        let (connection, events) = worker::spawn_with(board.clone(), Duration::from_millis(5), folder.0.clone());
+        let mut app = App { connection: Some(connection), events, _folder: folder };
+        let snapshot = app.until(|e| match e {
+            Event::Connected(s) => Some(*s),
+            _ => None,
+        });
+        (app, snapshot)
+    }
+
+    fn send(&self, command: Command) {
+        self.connection.as_ref().unwrap().writer().send(command);
+    }
+
+    fn until<T>(&mut self, mut pick: impl FnMut(Event) -> Option<T>) -> T {
+        let limit = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < limit {
+            match self.events.try_recv() {
+                Ok(event) => {
+                    if let Some(found) = pick(event) {
+                        return found;
+                    }
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        panic!("o evento esperado não veio");
+    }
+
+    fn apply(&mut self, id: u64, settings: &Settings) -> Result<Snapshot, WriteError> {
+        self.connection.as_ref().unwrap().writer().apply(id, settings.clone());
+        self.until(|e| match e {
+            Event::Applied(n, now) if n == id => Some(Ok(*now)),
+            Event::Rejected(n, error, _) if n == id => Some(Err(error)),
+            _ => None,
+        })
+    }
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn le_o_firmware_de_fabrica_e_aprova() {
+    let board = Virtual::new();
+    let s = board.read();
+    assert_eq!((s.version, s.profile.get(), s.polling_hz), (0x0103, 0, 8000));
+    assert_eq!(s.firmware, Firmware::Own { confirmed: false });
+    for layer in Layer::ALL {
+        let (map, factory) = (s.settings.map(layer), s.factory(layer));
+        for (i, k) in KEYS.iter().enumerate() {
+            assert_eq!(map[i], factory[i], "{layer:?} {}", k.label);
+        }
+    }
+    assert!(s.settings.keys.iter().all(|k| *k == KeySettings { bottom_deadzone: 150, ..Default::default() }));
+
+    drop(App::open(&board, "aprova"));
+    board.power_cycle();
+    assert_eq!(board.read().firmware, Firmware::Own { confirmed: true }, "o app aprova depois de ler");
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn grava_no_perfil_ativo_e_sobrevive_ao_desligar() {
+    let board = Virtual::new();
+    let (mut app, first) = App::open(&board, "grava");
+    app.send(Command::SelectProfile(ProfileIndex::new(2).unwrap()));
+    let third = app.until(|e| match e {
+        Event::Connected(s) => Some(*s),
+        _ => None,
+    });
+    assert_eq!(third.profile.get(), 2);
+
+    let mut target = third.settings.clone();
+    for (i, k) in target.keys.iter_mut().enumerate() {
+        k.actuation = 300 + 10 * i as u16;
+        k.set_rapid_trigger(i % 2 == 0);
+        (k.press, k.release, k.split) = (100, 150 + i as u16, true);
+        k.continuous = i % 3 == 0;
+        k.switch = (i % 8) as u8;
+    }
+    target.main[key("Caps")] = target.main[key("L-Ctrl")];
+    target.fn_layer[key("Ins")] = Binding([3, 0, 0xCD, 0]);
+    target.fn_layer[key("A")] = Binding([1, 0, 240, 0]);
+    let now = app.apply(1, &target).expect("grava tudo");
+    assert!(now.settings.same_as(&target));
+
+    // O Caps agora é Ctrl de verdade, no firmware.
+    drop(app);
+    board.power_cycle();
+    let after = board.read();
+    assert_eq!(after.profile.get(), 2, "o perfil ativo também é salvo");
+    assert!(after.settings.same_as(&target));
+    Own::new(board.clone()).select(0);
+    assert!(board.read().settings.same_as(&first.settings), "o perfil 1 não mudou");
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn recusa_antes_de_gravar() {
+    let board = Virtual::new();
+    let (mut app, first) = App::open(&board, "recusa");
+    let mut bad = first.settings.clone();
+    bad.keys[key("D")].actuation = 3900;
+    assert_eq!(app.apply(1, &bad), Err(WriteError::Invalid));
+    let mut bad = first.settings.clone();
+    bad.main[key("D")] = Binding([13, 2, 1, 0]);
+    assert_eq!(app.apply(2, &bad), Err(WriteError::Invalid), "este firmware não tem luzes");
+    drop(app);
+    assert_eq!(board.read().settings, first.settings);
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn calibracao_guiada_e_profundidade() {
+    let board = Virtual::new();
+    let (mut app, _) = App::open(&board, "calibra");
+    app.send(Command::StartCalibration);
+    app.until(|e| (e == Event::Calibration(Stage::Bottom)).then_some(()));
+    board.press("M", 350, 350);
+    board.press("M", 690, 620);
+    let presses = app.until(|e| match e {
+        Event::Presses(p) if p[key("M")] == proto_hmk::PRESSES => Some(p),
+        _ => None,
+    });
+    assert_eq!(presses.iter().map(|p| *p as u32).sum::<u32>(), 1, "só a M, e só o aperto completo");
+    app.send(Command::FinishCalibration);
+    app.until(|e| (e == Event::Calibration(Stage::Done)).then_some(()));
+
+    // Batida forte e tecla assentada: no app, sempre 4,00 mm.
+    board.hold("M", 720);
+    board.wait(30);
+    board.hold("M", 618);
+    board.wait(60);
+    app.until(|e| (e == Event::Depth(key("M"), 4000)).then_some(()));
+    std::thread::sleep(Duration::from_millis(400));
+    while let Ok(event) = app.events.try_recv() {
+        assert!(!matches!(event, Event::Depth(..)), "o valor não pode sair do fundo: {event:?}");
+    }
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn cancelar_ou_fechar_mantem_a_calibracao_antiga() {
+    let board = Virtual::new();
+    for close in [false, true] {
+        let (mut app, _) = App::open(&board, if close { "fecha" } else { "cancela" });
+        app.send(Command::StartCalibration);
+        app.until(|e| (e == Event::Calibration(Stage::Bottom)).then_some(()));
+        (0..3).for_each(|_| board.press("M", 500, 500));
+        if !close {
+            app.send(Command::CancelCalibration);
+            app.until(|e| (e == Event::Calibration(Stage::Cancelled)).then_some(()));
+        }
+        app.connection = None;
+        // Com o fundo antigo, de 650, este aperto não chega ao fim.
+        board.hold("M", 500);
+        board.wait(60);
+        let from = position(key("M"));
+        let depth = proto_hmk::depths(&board.talk(b'X', &Request::Depths { from }.encode()[1..]))[0];
+        assert!((2500..3900).contains(&depth), "{depth}");
+        let refused = board.talk(b'X', &Request::CalibrationStatus.encode()[1..]);
+        assert!(proto_hmk::refused(&refused), "a calibração não pode continuar ligada");
+        board.hold("M", 0);
+        board.wait(60);
+    }
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn atalho_do_teclado_troca_o_perfil_no_app() {
+    let board = Virtual::new();
+    let (mut app, _) = App::open(&board, "atalho");
+    board.hold("Fn", 650);
+    board.wait(30);
+    board.hold("F10", 650);
+    board.wait(30);
+    let profile = app.until(|e| match e {
+        Event::Connected(s) => Some(s.profile.get()),
+        _ => None,
+    });
+    assert_eq!(profile, 1);
+}
+
+impl Own<Virtual> {
+    fn select(mut self, profile: u8) {
+        crate::Keyboard::select_profile(&mut self, ProfileIndex::new(profile).unwrap()).unwrap();
+    }
+}
+
+fn folder(name: &str) -> Folder {
+    Folder(std::env::temp_dir().join(format!("tac75-troca-{}-{name}", std::process::id())))
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn troca_o_firmware_da_akko_pelo_nosso() {
+    let (board, copies) = (Virtual::new(), folder("akko"));
+    let mut finder = FromAkko::new(&board);
+    let mut steps = Vec::new();
+    let result = update::install(&mut finder, &Image::own(), &copies.0, |step, _| {
+        if steps.last() != Some(&step) {
+            steps.push(step);
+        }
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(steps, [Step::Saving, Step::Entering, Step::Sending, Step::Restarting]);
+    let saved = std::fs::read_dir(copies.0.join("memoria")).unwrap().next().unwrap().unwrap();
+    assert_eq!(std::fs::read(saved.path()).unwrap(), finder.memory);
+    let now = board.read();
+    assert_eq!(now.firmware, Firmware::Own { confirmed: true });
+    // Três partidas depois, continua aprovado.
+    (0..4).for_each(|_| board.power_cycle());
+    assert!(!board.is_updating());
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn placa_errada_ou_ocupada_nao_apaga_nada() {
+    let (board, copies) = (Virtual::new(), folder("placa"));
+    let mut finder = FromAkko::new(&board);
+    finder.memory[0x9800 + 20..][..2].copy_from_slice(&2800u16.to_le_bytes());
+    let result = update::install(&mut finder, &Image::own(), &copies.0, |_, _| {});
+    assert_eq!(result, Err(UpdateError::OtherBoard));
+    assert!(!*finder.entered.lock().unwrap(), "o comando que apaga não foi enviado");
+
+    struct Busy;
+    impl Finder for Busy {
+        fn find(&mut self) -> Result<Found, LinkError> {
+            panic!("nem procura o teclado");
+        }
+        fn is_busy(&mut self) -> bool {
+            true
+        }
+    }
+    assert_eq!(update::install(&mut Busy, &Image::own(), &copies.0, |_, _| {}), Err(UpdateError::Busy));
+}
+
+/// Falha um envio no meio, como um cabo com mau contato.
+struct Flaky(Virtual, Arc<Mutex<Option<usize>>>);
+
+impl Finder for Flaky {
+    fn find(&mut self) -> Result<Found, LinkError> {
+        match self.0.is_updating() {
+            true => Ok(Found::Updating(Box::new(Flaky(self.0.clone(), self.1.clone())))),
+            false => self.0.find(),
+        }
+    }
+    fn is_busy(&mut self) -> bool {
+        false
+    }
+}
+
+impl BootLink for Flaky {
+    fn send(&mut self, packet: &[u8; 64]) -> Result<(), LinkError> {
+        let mut left = self.1.lock().unwrap();
+        *left = match *left {
+            Some(0) => {
+                // O bootloader desiste depois de 2 s de silêncio.
+                self.0.talk(b'C', &[0xF5]);
+                *left = None;
+                return Err(LinkError::Lost);
+            }
+            n => n.map(|n| n - 1),
+        };
+        self.0.send(packet)
+    }
+    fn reply(&mut self) -> Result<[u8; 64], LinkError> {
+        self.0.reply()
+    }
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn falha_no_meio_e_repetida() {
+    let (board, copies) = (Virtual::new(), folder("falha"));
+    let mut finder = Flaky(board.clone(), Arc::new(Mutex::new(Some(200))));
+    let mut starts = 0;
+    let result = update::install(&mut finder, &Image::own(), &copies.0, |step, ratio| {
+        starts += (step == Step::Sending && ratio == 0.) as u32;
+    });
+    assert_eq!((result, starts), (Ok(()), 2));
+    assert_eq!(board.read().firmware, Firmware::Own { confirmed: true });
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn sensores_fora_do_lugar_nao_sao_aprovados() {
+    let (board, copies) = (Virtual::new(), folder("sensores"));
+    // Uma posição que devia estar vazia tem sinal de tecla, e o contrário.
+    board.talk(b'C', &[0xF6, position(key("D"))]);
+    let empty = (0..90).find(|p| (0..KEYS.len()).all(|k| position(k) != *p)).unwrap();
+    board.talk(b'C', &[0xF7, empty]);
+    let result = update::install(&mut board.clone(), &Image::own(), &copies.0, |_, _| {});
+    assert_eq!(result, Err(UpdateError::WrongBoard));
+    drop(App::open(&board, "sensores"));
+    assert_eq!(board.read().firmware, Firmware::Own { confirmed: false }, "abrir o app também não aprova");
+    (0..3).for_each(|_| board.power_cycle());
+    assert!(board.is_updating(), "e o teclado volta sozinho para atualização");
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn app_troca_e_reconecta_sozinho() {
+    let board = Virtual::new();
+    let (mut app, first) = App::open(&board, "app");
+    app.send(Command::Install(Image::own()));
+    let result = app.until(|e| match e {
+        Event::Updated(Target::Own, result) => Some(result),
+        _ => None,
+    });
+    assert_eq!(result, Ok(()));
+    let again = app.until(|e| match e {
+        Event::Connected(s) => Some(*s),
+        _ => None,
+    });
+    assert_eq!(again.settings, first.settings, "a nossa configuração sobrevive à atualização");
+
+    // Um teclado parado em atualização aparece no app e aceita a instalação.
+    drop(app);
+    board.talk(b'C', &[0xF4]);
+    let folder = folder("parado");
+    let (connection, events) = worker::spawn_with(board.clone(), Duration::from_millis(50), folder.0.clone());
+    let mut app = App { connection: Some(connection), events, _folder: folder };
+    let problem = app.until(|e| match e {
+        Event::Disconnected(problem) => Some(problem),
+        _ => None,
+    });
+    assert_eq!(problem, crate::Problem::Link(LinkError::Updating));
+    app.send(Command::Install(Image::own()));
+    app.until(|e| matches!(e, Event::Connected(_)).then_some(()));
+}

@@ -1,7 +1,7 @@
 //! Desenho do teclado e seleção de teclas.
 
-use gpui::{div, prelude::*, px, rgb, Context, Div, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent};
-use model::{layout, KEYS};
+use gpui::{div, prelude::*, px, relative, rgb, Context, Div, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent};
+use model::{layout, Binding, KEYS};
 
 use crate::{
     studio::{Calibration, Page, Studio},
@@ -52,24 +52,42 @@ impl Studio {
 
     fn key(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let key = &KEYS[index];
-        let selected = self.page.uses_selection() && self.selected[index];
-        let calibrated = matches!(&self.calibration, Calibration::Bottom(done) if done[index]);
+        let remapping = self.page == Page::Remap;
+        let selected = match self.page {
+            Page::Remap => self.remapping == Some(index),
+            _ => self.selecting() && self.selected[index],
+        };
+        // Na camada Fn, uma tecla sem ação própria repete a principal.
+        let bound = if remapping { self.profile.settings.map(self.layer)[index] } else { Binding::NONE };
+        let caption = if bound == Binding::NONE { key.label.to_string() } else { bound.label() };
+        let faded = remapping && bound == Binding::NONE;
+        let size = if caption.chars().count() as f32 > 6. * key.w { 8. } else { 11. };
+        let calibrated = matches!(&self.calibration, Calibration::Bottom(done) if done[index] >= self.presses_needed());
         let fill = match self.page {
             Page::Quick => rainbow(key.x),
             Page::Actuation => t::key_value(),
             Page::Switches if calibrated => t::success().opacity(0.45),
+            Page::Remap if self.is_remapped(self.layer, index) => t::key_value(),
             _ => t::key_fill(),
         };
         let border = if selected { t::accent() } else { t::key_border() };
-        let settings = &self.profile.keys[index];
+        let settings = &self.profile.settings.keys[index];
+        let depth = self.keyboard_data().map_or(0., |k| k.depths[index] as f32 / self.travel_of(index) as f32).min(1.);
         let badge = match self.page {
             Page::Actuation => Some(mm(settings.actuation)),
             Page::Rapid if settings.rapid_trigger => Some(mm(settings.press)),
+            Page::Switches => match &self.calibration {
+                Calibration::Bottom(done) if self.presses_needed() > 1 && done[index] > 0 && !calibrated => {
+                    Some(format!("{}/{}", done[index], self.presses_needed()))
+                }
+                _ => None,
+            },
             _ => None,
         };
 
         div()
             .id(("tecla", index))
+            .debug_selector(|| format!("tecla-{}", key.label))
             .absolute()
             .left(px(UNIT * key.x + GAP))
             .top(px(UNIT * key.y + GAP))
@@ -85,7 +103,11 @@ impl Studio {
             .text_color(t::text_strong())
             .cursor_pointer()
             .hover(|s| s.border_color(t::accent().opacity(0.6)))
-            .child(text(key.label, 11.).whitespace_nowrap())
+            .overflow_hidden()
+            .children((depth > 0.).then(|| {
+                div().absolute().left_0().bottom_0().w_full().h(relative(depth)).bg(t::success().opacity(0.6))
+            }))
+            .child(text(caption, size).whitespace_nowrap().when(faded, |el| el.opacity(0.35)))
             .children(badge.map(|value| div().absolute().left(px(3.)).top(px(0.)).child(text(value, 9.))))
             .on_mouse_down(
                 MouseButton::Left,
@@ -94,7 +116,12 @@ impl Studio {
                         cx.notify();
                         return;
                     }
-                    if !this.page.uses_selection() {
+                    if this.page == Page::Remap {
+                        this.remapping = (this.remapping != Some(index)).then_some(index);
+                        cx.notify();
+                        return;
+                    }
+                    if !this.selecting() {
                         return;
                     }
                     let on = !this.selected[index];
@@ -103,6 +130,15 @@ impl Studio {
                     cx.notify();
                 }),
             )
+            .when(remapping, |el| {
+                el.drag_over::<Binding>(|s, _, _, _| s.border_color(t::accent()).bg(t::overlay_strong())).on_drop(
+                    cx.listener(move |this, binding: &Binding, _, cx| {
+                        this.remapping = Some(index);
+                        this.remap(index, *binding);
+                        cx.notify();
+                    }),
+                )
+            })
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
                     return;
@@ -122,10 +158,17 @@ impl Studio {
     fn selection_hint(&self) -> Div {
         let count = self.selection().count();
         let (message, color) = match (&self.calibration, count) {
-            (Calibration::Bottom(_), _) => {
+            (Calibration::Bottom(_), _) if self.is_demo() => {
                 ("CLIQUE NAS TECLAS PARA SIMULAR O APERTO ATÉ O FUNDO".to_string(), t::accent())
             }
-            _ if !self.page.uses_selection() => (" ".to_string(), t::text()),
+            (Calibration::Bottom(_), _) => ("APERTE CADA TECLA DO TECLADO ATÉ O FUNDO".to_string(), t::accent()),
+            _ if self.page == Page::Remap && self.remapping.is_none() => {
+                ("ESCOLHA UMA TECLA PARA REMAPEAR".to_string(), t::text())
+            }
+            _ if !self.selecting() => (" ".to_string(), t::text()),
+            (_, 0) if self.page == Page::Switches => {
+                ("SEM SELEÇÃO, O SWITCH VALE PARA TODAS AS TECLAS".to_string(), t::text())
+            }
             (_, 0) => ("PARA FAZER AJUSTES, SELECIONE ALGUMAS TECLAS PRIMEIRO".to_string(), t::text()),
             (_, 1) => ("1 TECLA SELECIONADA".to_string(), t::accent()),
             (_, n) => (format!("{n} TECLAS SELECIONADAS"), t::accent()),

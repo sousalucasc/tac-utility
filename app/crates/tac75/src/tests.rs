@@ -1,9 +1,13 @@
 //! Interação real com a janela: cliques, arrastes e teclado simulados.
 
-use std::time::Duration;
+use std::{sync::mpsc::Receiver, time::Duration};
 
+use device::{
+    update::{Target, UpdateError},
+    Command, Event, LinkError, Problem, Snapshot, Stage, WriteError, Writer,
+};
 use gpui::{point, px, size, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
-use model::KEYS;
+use model::{Binding, KeySettings, Layer, Settings, KEYS};
 
 use crate::studio::{Calibration, Field, Page, Studio, COUNT};
 
@@ -80,13 +84,13 @@ fn arraste_muda_so_a_selecao_e_desfaz_de_uma_vez(cx: &mut TestAppContext) {
     let path = [0.4, 0.3, 0.2, 0.0].map(|r| on_track(&studio, cx, Field::Actuation, r));
     drag(cx, &path);
     studio.read_with(cx, |s, _| {
-        assert_eq!(s.profile.keys[index("D")].actuation, 100);
-        assert_eq!(s.profile.keys[index("F")].actuation, 1600);
+        assert_eq!(s.profile.settings.keys[index("D")].actuation, 100);
+        assert_eq!(s.profile.settings.keys[index("F")].actuation, 1600);
     });
     cx.simulate_keystrokes("ctrl-z");
-    studio.read_with(cx, |s, _| assert_eq!(s.profile.keys[index("D")].actuation, 1600));
+    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 1600));
     cx.simulate_keystrokes("ctrl-y");
-    studio.read_with(cx, |s, _| assert_eq!(s.profile.keys[index("D")].actuation, 100));
+    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 100));
 }
 
 #[gpui::test]
@@ -97,9 +101,9 @@ fn soltar_fora_da_janela_encerra_o_arraste(cx: &mut TestAppContext) {
     let (a, b) = (on_track(&studio, cx, Field::Actuation, 0.4), on_track(&studio, cx, Field::Actuation, 1.0));
     cx.simulate_mouse_down(a, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(a, None, Modifiers::default());
-    let before = studio.read_with(cx, |s, _| s.profile.keys[index("D")].actuation);
+    let before = studio.read_with(cx, |s, _| s.profile.settings.keys[index("D")].actuation);
     cx.simulate_mouse_move(b, MouseButton::Left, Modifiers::default());
-    studio.read_with(cx, |s, _| assert_eq!(s.profile.keys[index("D")].actuation, before));
+    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, before));
 }
 
 #[gpui::test]
@@ -108,7 +112,7 @@ fn sem_selecao_os_controles_nao_respondem(cx: &mut TestAppContext) {
     go(&studio, cx, Page::Actuation);
     let path = [0.4, 1.0].map(|r| on_track(&studio, cx, Field::Actuation, r));
     drag(cx, &path);
-    studio.read_with(cx, |s, _| assert!(s.profile.keys.iter().all(|k| k.actuation == 1600)));
+    studio.read_with(cx, |s, _| assert!(s.profile.settings.keys.iter().all(|k| k.actuation == 1600)));
 }
 
 #[gpui::test]
@@ -120,13 +124,13 @@ fn digitar_um_valor(cx: &mut TestAppContext) {
     let field = on_track(&studio, cx, Field::Actuation, 0.5) + point(px(58.), px(0.));
     click(cx, field);
     cx.simulate_keystrokes("0 , 8 x enter");
-    studio.read_with(cx, |s, _| assert_eq!(s.profile.keys[index("D")].actuation, 800));
+    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 800));
     click(cx, field);
     cx.simulate_keystrokes("9 9 enter");
-    studio.read_with(cx, |s, _| assert_eq!(s.profile.keys[index("D")].actuation, 3900, "limitado ao curso"));
+    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 3900, "limitado ao curso"));
     click(cx, field);
     cx.simulate_keystrokes("2 escape");
-    studio.read_with(cx, |s, _| assert_eq!(s.profile.keys[index("D")].actuation, 3900));
+    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 3900));
 }
 
 #[gpui::test]
@@ -166,9 +170,11 @@ fn calibracao_simulada_do_inicio_ao_fim(cx: &mut TestAppContext) {
         click(cx, key(k.label));
     }
     studio.read_with(cx, |s, _| {
-        assert!(matches!(s.calibration, Calibration::Done));
+        assert!(matches!(&s.calibration, Calibration::Bottom(done) if done.iter().all(|d| *d == 1)));
         assert!(!s.has_selection());
     });
+    studio.update(cx, |s, _| s.finish_calibration());
+    studio.read_with(cx, |s, _| assert!(matches!(s.calibration, Calibration::Done(83))));
 }
 
 #[gpui::test]
@@ -178,11 +184,496 @@ fn trocar_de_switch_ajusta_a_atuacao(cx: &mut TestAppContext) {
         s.selected = [true; COUNT];
         s.change_selected(|k| k.actuation = 3900);
         s.choose_switch(1);
-        assert!(s.profile.keys.iter().all(|k| k.actuation == 3300));
+        assert!(s.profile.settings.keys.iter().all(|k| k.actuation == 3400));
     });
     cx.simulate_keystrokes("ctrl-z");
     studio.read_with(cx, |s, _| {
-        assert_eq!(s.profile.switch, 0);
-        assert!(s.profile.keys.iter().all(|k| k.actuation == 3900));
+        assert!(s.profile.settings.keys.iter().all(|k| k.switch == 0));
+        assert!(s.profile.settings.keys.iter().all(|k| k.actuation == 3900));
+    });
+}
+
+fn example(keys: model::Keys) -> Box<Snapshot> {
+    Box::new(Snapshot::example(Settings { keys, ..Default::default() }))
+}
+
+fn snapshot() -> Box<Snapshot> {
+    let mut keys = [KeySettings { actuation: 2000, press: 0, release: 0, ..Default::default() }; COUNT];
+    keys[index("D")] =
+        KeySettings { actuation: 400, rapid_trigger: true, press: 200, release: 200, bottom_deadzone: 300, ..keys[0] };
+    example(keys)
+}
+
+/// Próximo pedido, que precisa ser de gravação.
+fn applied(commands: &Receiver<Command>) -> (u64, model::Keys) {
+    let Ok(Command::Apply { id, settings }) = commands.try_recv() else { panic!("devia gravar") };
+    (id, settings.keys)
+}
+
+/// App com um teclado falso já lido. Devolve os pedidos de gravação.
+fn connected(cx: &mut TestAppContext) -> (Entity<Studio>, Receiver<Command>, &mut VisualTestContext) {
+    let (studio, cx) = open(cx);
+    let (writer, commands) = Writer::channel();
+    studio.update(cx, |s, cx| {
+        s.follow(writer, futures_util::stream::pending(), cx);
+        s.on_event(Event::Connected(snapshot()));
+    });
+    (studio, commands, cx)
+}
+
+#[gpui::test]
+fn arrastar_grava_uma_vez_so_ao_soltar(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected(cx);
+    go(&studio, cx, Page::Actuation);
+    click(cx, key("F"));
+    let at = [0.6, 0.5, 0.4, 0.0].map(|r| on_track(&studio, cx, Field::Actuation, r));
+    cx.simulate_mouse_down(at[0], MouseButton::Left, Modifiers::default());
+    for p in &at[1..] {
+        cx.simulate_mouse_move(*p, MouseButton::Left, Modifiers::default());
+    }
+    assert!(commands.try_recv().is_err(), "nada é gravado durante o arraste");
+    cx.simulate_mouse_up(at[3], MouseButton::Left, Modifiers::default());
+    let (_, sent) = applied(&commands);
+    assert!(commands.try_recv().is_err());
+    let changed: Vec<_> = (0..COUNT).filter(|i| sent[*i] != snapshot().settings.keys[*i]).collect();
+    assert_eq!(changed, [index("F")]);
+    assert_eq!(sent[index("F")].actuation, 100);
+    assert_eq!(sent[index("F")].press, 0, "a sensibilidade guardada não muda junto");
+
+    cx.simulate_keystrokes("ctrl-z");
+    assert!(applied(&commands).1 == snapshot().settings.keys, "desfazer também vai para o teclado");
+}
+
+#[gpui::test]
+fn ligar_o_rapid_trigger_usa_uma_sensibilidade_valida(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected(cx);
+    studio.update(cx, |s, _| {
+        s.selected[index("F")] = true;
+        s.change_selected(|k| k.set_rapid_trigger(true));
+    });
+    let k = applied(&commands).1[index("F")];
+    assert_eq!((k.rapid_trigger, k.press, k.release), (true, 400, 400));
+}
+
+#[gpui::test]
+fn resposta_do_teclado_atualiza_a_situacao(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected(cx);
+    let f = index("F");
+    let edit = |value: u16, cx: &mut VisualTestContext| {
+        studio.update(cx, |s, _| {
+            s.selected[f] = true;
+            s.change_selected(|k| k.actuation = value);
+        });
+        applied(&commands)
+    };
+    let first = edit(1000, cx);
+    let second = edit(1200, cx);
+    studio.update(cx, |s, _| {
+        // A resposta do pedido antigo não pode apagar o novo.
+        s.on_event(Event::Applied(first.0, example(first.1)));
+        s.on_event(Event::Connected(example(first.1)));
+        assert_eq!(s.profile.settings.keys[f].actuation, 1200);
+        assert_eq!(s.keyboard_data().unwrap().pending, Some(second.0));
+        s.on_event(Event::Applied(second.0, example(second.1)));
+        assert_eq!(s.keyboard_data().unwrap().pending, None);
+    });
+    let third = edit(1500, cx);
+    studio.update(cx, |s, _| {
+        let error = WriteError::Mismatch { restored: true };
+        s.on_event(Event::Rejected(third.0, error, example(second.1)));
+        assert_eq!(s.profile.settings.keys[f].actuation, 1200, "mostra o que está no teclado");
+        assert_eq!(s.keyboard_data().unwrap().error, Some(error));
+    });
+}
+
+#[gpui::test]
+fn separar_com_valores_iguais_nao_grava_e_nao_se_perde(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected(cx);
+    let d = index("D");
+    studio.update(cx, |s, _| {
+        s.selected[d] = true;
+        s.change_selected(|k| k.split = true);
+        assert!(commands.try_recv().is_err());
+        s.on_event(Event::Connected(snapshot()));
+        assert!(s.profile.settings.keys[d].split, "uma releitura igual não desfaz a escolha");
+    });
+}
+
+#[gpui::test]
+fn desconectado_nao_edita_e_mudanca_de_fora_aparece(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected(cx);
+    let f = index("F");
+    studio.update(cx, |s, _| {
+        s.selected[f] = true;
+        s.on_event(Event::Disconnected(Problem::Link(LinkError::Lost)));
+        s.change_selected(|k| k.actuation = 1000);
+        s.undo();
+        assert!(s.profile.settings.keys == snapshot().settings.keys);
+        let mut outside = snapshot().settings.keys;
+        outside[f].actuation = 700;
+        s.on_event(Event::Connected(example(outside)));
+        assert_eq!(s.profile.settings.keys[f].actuation, 700);
+        s.choose_switch(2);
+        assert_eq!(s.profile.settings.keys[f].switch, model::GENERIC_SWITCH, "o firmware da Akko não troca a curva");
+    });
+    assert!(commands.try_recv().is_err());
+    for page in [Page::Quick, Page::Rapid, Page::Switches, Page::General] {
+        go(&studio, cx, page);
+    }
+}
+
+#[gpui::test]
+fn voltar_a_copia_e_uma_edicao_que_se_desfaz(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected(cx);
+    let f = index("F");
+    let backup = device::Backup { path: "copia.csv".into(), settings: Box::new(snapshot().settings) };
+    studio.update(cx, |s, _| {
+        s.on_event(Event::Backup(backup));
+        s.selected[f] = true;
+        s.change_selected(|k| k.actuation = 1000);
+        s.restore_backup();
+        assert!(s.profile.settings.keys == snapshot().settings.keys);
+        s.undo();
+        assert_eq!(s.profile.settings.keys[f].actuation, 1000);
+    });
+    assert_eq!(commands.try_iter().count(), 3);
+}
+
+#[gpui::test]
+fn profundidade_guarda_o_ponto_mais_fundo_do_aperto(cx: &mut TestAppContext) {
+    let (studio, cx) = open(cx);
+    let d = index("D");
+    studio.update(cx, |s, _| {
+        s.on_event(Event::Depth(d, 500));
+        assert!(s.keyboard_data().is_none(), "sem teclado lido, o evento é ignorado");
+        s.on_event(Event::Connected(snapshot()));
+        for depth in [100, 3500, 2000] {
+            s.on_event(Event::Depth(d, depth));
+        }
+        assert_eq!(s.keyboard_data().unwrap().last, Some((d, 3500)));
+        s.on_event(Event::Depth(d, 0));
+        s.on_event(Event::Depth(d, 700));
+        assert_eq!(s.keyboard_data().unwrap().last, Some((d, 700)));
+    });
+}
+
+#[gpui::test]
+fn queda_mantem_os_valores_e_volta_sozinha(cx: &mut TestAppContext) {
+    let (studio, cx) = open(cx);
+    let lost = Problem::Link(LinkError::Lost);
+    studio.update(cx, |s, _| {
+        s.on_event(Event::Connected(snapshot()));
+        s.on_event(Event::Depth(index("D"), 900));
+        s.on_event(Event::Disconnected(lost));
+        let k = s.keyboard_data().unwrap();
+        assert_eq!((k.lost, k.last), (Some(lost), None));
+        assert!(!s.can_edit());
+        assert!(s.profile.settings.keys == snapshot().settings.keys);
+        s.on_event(Event::Connected(snapshot()));
+        assert_eq!(s.keyboard_data().unwrap().lost, None);
+    });
+}
+
+#[gpui::test]
+fn muitos_eventos_viram_poucos_redesenhos(cx: &mut TestAppContext) {
+    let (studio, cx) = open(cx);
+    let (sender, receiver) = futures_channel::mpsc::unbounded();
+    let redraws = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = redraws.clone();
+    let _observer = cx.update(|_, cx| cx.observe(&studio, move |_, _| count.set(count.get() + 1)));
+    studio.update(cx, |s, cx| s.follow(Writer::channel().0, receiver, cx));
+    sender.unbounded_send(Event::Connected(snapshot())).unwrap();
+    let d = index("D");
+    // 200 eventos em 1 segundo.
+    for depth in 1..=200 {
+        sender.unbounded_send(Event::Depth(d, depth)).unwrap();
+        cx.executor().advance_clock(Duration::from_millis(5));
+        cx.run_until_parked();
+    }
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    studio.read_with(cx, |s, _| assert_eq!(s.keyboard_data().unwrap().depths[d], 200, "o último valor sempre chega"));
+    assert!((5..=70).contains(&redraws.get()), "{} redesenhos", redraws.get());
+}
+
+const PRTSC: Binding = Binding([0, 0, 70, 0]);
+
+#[gpui::test]
+fn remapear_grava_so_a_camada_escolhida(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected(cx);
+    let caps = index("Caps");
+    go(&studio, cx, Page::Remap);
+    studio.update(cx, |s, _| {
+        s.layer = Layer::Fn;
+        s.remap(caps, PRTSC);
+    });
+    let Ok(Command::Apply { settings, .. }) = commands.try_recv() else { panic!("devia gravar") };
+    assert_eq!(settings.main, *Layer::Main.defaults());
+    assert_eq!(settings.fn_layer[caps], PRTSC);
+    studio.update(cx, |s, _| {
+        assert!(s.is_remapped(Layer::Fn, caps) && !s.is_remapped(Layer::Main, caps));
+        s.reset_layer();
+        assert_eq!(s.profile.settings.fn_layer, *Layer::Fn.defaults());
+        s.undo();
+        assert_eq!(s.profile.settings.fn_layer[caps], PRTSC);
+    });
+}
+
+#[gpui::test]
+fn arrastar_uma_opcao_ate_a_tecla_remapeia(cx: &mut TestAppContext) {
+    let (studio, cx) = open(cx);
+    go(&studio, cx, Page::Remap);
+    let at = |id: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(id).expect("na tela").center();
+    let (from, to) = (at("opcao-0", cx), at("tecla-Caps", cx));
+    // Clicar na opção sem tecla escolhida não muda nada.
+    click(cx, from);
+    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings, Settings::default()));
+    drag(cx, &[from, point(from.x + px(20.), from.y), to]);
+    let first = model::CATALOG[0].1[0].1;
+    studio.read_with(cx, |s, _| {
+        assert_eq!(s.profile.settings.main[index("Caps")], first);
+        assert_eq!(s.remapping, Some(index("Caps")));
+    });
+    let other = at("tecla-Tab", cx);
+    click(cx, other);
+    click(cx, from);
+    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.main[index("Tab")], first));
+}
+
+#[test]
+fn busca_ignora_acentos() {
+    let names = |q: &str| -> Vec<String> {
+        crate::remap::search(q).into_iter().flat_map(|(_, items)| items).map(Binding::label).collect()
+    };
+    assert_eq!(names("ESPACO"), ["Espaço"]);
+    assert!(names("nada parecido").is_empty());
+    assert_eq!(names("").len(), model::CATALOG.iter().map(|(_, items)| items.len()).sum::<usize>());
+}
+
+#[gpui::test]
+fn perfis_da_demonstracao_guardam_os_seus_ajustes(cx: &mut TestAppContext) {
+    let (studio, cx) = open(cx);
+    let d = index("D");
+    go(&studio, cx, Page::Profiles);
+    studio.update(cx, |s, _| {
+        s.remap(d, PRTSC);
+        s.select_profile(2);
+        assert_eq!((s.active_profile(), s.profile.settings.main[d]), (2, Layer::Main.defaults()[d]));
+        s.undo();
+        assert_eq!(s.profile.settings.main[d], Layer::Main.defaults()[d], "desfazer não atravessa perfis");
+        s.select_profile(0);
+        assert_eq!(s.profile.settings.main[d], PRTSC);
+        s.start_rename(0);
+    });
+    cx.simulate_keystrokes("backspace backspace enter");
+    studio.read_with(cx, |s, _| assert_eq!(s.names[0], "Perfil"));
+}
+
+#[gpui::test]
+fn trocar_de_perfil_trava_a_edicao_ate_a_leitura(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected(cx);
+    let f = index("F");
+    studio.update(cx, |s, _| {
+        s.selected[f] = true;
+        s.select_profile(1);
+        assert!(matches!(commands.try_recv(), Ok(Command::SelectProfile(p)) if p.get() == 1));
+        s.change_selected(|k| k.actuation = 1000);
+        s.select_profile(2);
+        assert!(commands.try_recv().is_err(), "um pedido por vez");
+        let mut second = snapshot();
+        second.profile = device::ProfileIndex::new(1).unwrap();
+        s.on_event(Event::Connected(second));
+        assert_eq!(s.active_profile(), 1);
+        assert!(s.can_switch());
+    });
+}
+
+#[gpui::test]
+fn calibracao_no_teclado_pede_confirmacao_e_segue_os_eventos(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected(cx);
+    let (d, f) = (index("D"), index("F"));
+    // A fonte dos testes é mais larga que a real e empurra o botão para baixo.
+    cx.simulate_resize(size(px(1440.), px(1200.)));
+    go(&studio, cx, Page::Switches);
+    let button = cx.debug_bounds("iniciar").expect("botão").center();
+    click(cx, button);
+    assert!(commands.try_recv().is_err(), "o primeiro clique só mostra o aviso");
+    let button = cx.debug_bounds("comecar").expect("confirmação").center();
+    click(cx, button);
+    assert!(matches!(commands.try_recv(), Ok(Command::StartCalibration)));
+    studio.update(cx, |s, _| {
+        s.on_event(Event::Calibration(Stage::Rest));
+        s.on_event(Event::Calibration(Stage::Bottom));
+        s.selected[f] = true;
+        s.change_selected(|k| k.actuation = 1000);
+        s.on_event(Event::Depth(d, 1500));
+        s.on_event(Event::Depth(f, 3500));
+        s.on_event(Event::Depth(f, 0));
+    });
+    click(cx, key("G"));
+    assert!(commands.try_recv().is_err(), "não grava ajuste no meio");
+    studio.update(cx, |s, _| {
+        s.finish_calibration();
+        assert!(matches!(commands.try_recv(), Ok(Command::FinishCalibration)));
+        s.on_event(Event::Calibration(Stage::Done));
+        assert!(matches!(s.calibration, Calibration::Done(1)), "o clique no desenho não conta");
+    });
+}
+
+#[gpui::test]
+fn exportar_e_importar_um_perfil(cx: &mut TestAppContext) {
+    let (studio, cx) = open(cx);
+    let dir = std::env::temp_dir().join(format!("tac75-perfis-{}", std::process::id()));
+    studio.update(cx, |s, _| {
+        s.remap(0, PRTSC);
+        s.export_to(&dir);
+        s.undo();
+        s.import_from(&dir.join("Perfil 1.csv"));
+        assert_eq!(s.profile.settings.main[0], PRTSC);
+        std::fs::write(dir.join("ruim.csv"), "x").unwrap();
+        s.import_from(&dir.join("ruim.csv"));
+        assert_eq!(s.profile.settings.main[0], PRTSC, "arquivo ruim não muda nada");
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// App conectado ao firmware próprio.
+fn connected_own(cx: &mut TestAppContext) -> (Entity<Studio>, Receiver<Command>, &mut VisualTestContext) {
+    let (studio, commands, cx) = connected(cx);
+    studio.update(cx, |s, _| s.on_event(Event::Connected(own())));
+    (studio, commands, cx)
+}
+
+fn own() -> Box<Snapshot> {
+    let keys = [KeySettings { bottom_deadzone: 150, ..Default::default() }; COUNT];
+    Box::new(Snapshot::example_own(Settings { keys, ..Default::default() }))
+}
+
+#[gpui::test]
+fn firmware_proprio_troca_o_switch_da_selecao(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    cx.simulate_resize(size(px(1440.), px(1200.)));
+    let (d, f) = (index("D"), index("F"));
+    go(&studio, cx, Page::Switches);
+    click(cx, key("D"));
+    studio.update(cx, |s, _| {
+        assert!(s.selected[d], "clicar no desenho escolhe a tecla");
+        s.change_selected(|k| k.actuation = 3800);
+    });
+    let _ = commands.try_iter().count();
+    let astrolink = cx.debug_bounds("switch-5").expect("Astrolink").center();
+    click(cx, astrolink);
+    let (_, keys) = applied(&commands);
+    assert_eq!((keys[d].switch, keys[f].switch), (5, 0));
+    assert_eq!(keys[d].actuation, 3500 - 150 - 100, "a atuação acompanha o curso menor");
+    studio.update(cx, |s, _| {
+        assert_eq!((s.travel(), s.travel_of(f)), (3500, 4000));
+        s.selected = [false; COUNT];
+        s.choose_switch(3);
+        assert!(s.profile.settings.keys.iter().all(|k| k.switch == 3), "sem seleção, vale para todas");
+        s.undo();
+        assert_eq!(s.profile.settings.keys[f].switch, 0);
+    });
+}
+
+#[gpui::test]
+fn firmware_proprio_conta_apertos_e_deixa_cancelar(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    cx.simulate_resize(size(px(1440.), px(1200.)));
+    let (d, f) = (index("D"), index("F"));
+    go(&studio, cx, Page::Switches);
+    for save in [true, false] {
+        let start = cx.debug_bounds(if save { "iniciar" } else { "repetir" }).expect("botão").center();
+        click(cx, start);
+        assert!(matches!(commands.try_recv(), Ok(Command::StartCalibration)), "sem aviso: dá para cancelar");
+        studio.update(cx, |s, cx| {
+            s.on_event(Event::Calibration(Stage::Bottom));
+            let mut presses = Box::new([0; COUNT]);
+            (presses[d], presses[f]) = (1, 0);
+            s.on_event(Event::Presses(presses));
+            s.on_event(Event::Depth(f, 4000));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let end = cx.debug_bounds(if save { "concluir" } else { "cancelar" }).expect("botão").center();
+        click(cx, end);
+        let expected = if save { Command::FinishCalibration } else { Command::CancelCalibration };
+        let sent = commands.try_recv().expect("pedido");
+        assert_eq!(std::mem::discriminant(&sent), std::mem::discriminant(&expected));
+        studio.update(cx, |s, cx| {
+            s.on_event(Event::Calibration(if save { Stage::Done } else { Stage::Cancelled }));
+            match (save, &s.calibration) {
+                (true, Calibration::Done(1)) | (false, Calibration::Idle) => {}
+                _ => panic!("estado errado"),
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn firmware_proprio_so_oferece_o_que_faz(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    let light = Binding([13, 2, 1, 0]);
+    let up = index("↑");
+    studio.update(cx, |s, _| {
+        assert!(!s.supports(light));
+        assert_eq!(s.factory(Layer::Fn)[up], Binding::NONE);
+        assert!((0..COUNT).all(|k| !s.is_remapped(Layer::Fn, k)), "de fábrica, nada alterado");
+        s.selected[index("D")] = true;
+        s.change_selected(|k| {
+            k.set_rapid_trigger(true);
+            k.continuous = true;
+        });
+        assert!(applied(&commands).1[index("D")].continuous);
+    });
+    // Um arquivo do firmware da Akko entra sem as ações que não existem aqui.
+    let dir = std::env::temp_dir().join(format!("tac75-troca-{}", std::process::id()));
+    let mut settings = Settings::default();
+    settings.main[up] = light;
+    let file = device::backup::export(&dir, "da akko", &settings, false).unwrap();
+    studio.update(cx, |s, _| {
+        s.import_from(&file.path);
+        assert_eq!(s.profile.settings.main[up], Binding::NONE);
+        assert_eq!(s.profile.settings.fn_layer, s.factory(Layer::Fn));
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+    for page in [Page::Quick, Page::Actuation, Page::Rapid, Page::Switches, Page::General, Page::Remap, Page::Profiles]
+    {
+        go(&studio, cx, page);
+    }
+}
+
+#[gpui::test]
+fn instalar_pede_confirmacao_e_trava_o_resto(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected(cx);
+    cx.simulate_resize(size(px(1440.), px(1200.)));
+    go(&studio, cx, Page::Firmware);
+    let button = cx.debug_bounds("instalar").expect("botão").center();
+    click(cx, button);
+    assert!(commands.try_recv().is_err(), "o primeiro clique só mostra o que vai acontecer");
+    let cancel = cx.debug_bounds("desistir").expect("cancelar").center();
+    click(cx, cancel);
+    let button = cx.debug_bounds("instalar").expect("botão").center();
+    click(cx, button);
+    let confirm = cx.debug_bounds("confirmar").expect("confirmar").center();
+    click(cx, confirm);
+    click(cx, confirm);
+    assert!(matches!(commands.try_recv(), Ok(Command::Install(_))));
+    assert!(commands.try_recv().is_err(), "um pedido só");
+    studio.update(cx, |s, _| {
+        s.selected[0] = true;
+        s.change_selected(|k| k.actuation = 1000);
+        s.select_profile(1);
+        assert!(!s.can_install() && commands.try_recv().is_err());
+        s.on_event(Event::Disconnected(Problem::Link(LinkError::Lost)));
+        assert!(s.is_updating(), "o teclado some no meio, e isso é esperado");
+        s.on_event(Event::Updated(Target::Own, Err(UpdateError::Transfer)));
+        s.on_event(Event::Disconnected(Problem::Link(LinkError::Updating)));
+        assert!(s.is_waiting_firmware() && s.can_install(), "dá para tentar de novo");
+        s.on_event(Event::Updated(Target::Own, Ok(())));
+        s.on_event(Event::Connected(own()));
+        assert!(s.is_own() && s.can_edit());
     });
 }

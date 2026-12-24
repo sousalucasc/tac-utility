@@ -1,0 +1,593 @@
+"""Testes do binário final no TAC75 virtual. Um teste por argumento, ou todos."""
+
+import csv
+import struct
+import sys
+import time
+
+from emulador import (
+    APP,
+    BUILD,
+    FLASH,
+    HEADER,
+    ROOT,
+    Board,
+    Reset,
+    add_calibration,
+    calibration,
+    new_flash,
+    symbols,
+)
+
+SYM = symbols()
+KEYS = {r[0]: int(r[1]) - 1 for r in list(csv.reader(open(ROOT / "tac75-specs/dados/matriz-teclas.csv", encoding="utf8")))[1:]}
+CONFIRM, LOG, MAILBOX = 0x08027000, 0x08027800, 0x08004800
+REST, SPAN = 1300, 900
+OURS = {CONFIRM, LOG}
+
+
+def boot(flash, at=REST, fast=False):
+    """Liga o teclado. Passa pelo bootloader original, a menos que `fast`."""
+    if not fast:
+        assert Board(flash, SYM).bootloader() == "aplicativo"
+    board = Board(flash, SYM)
+    # As posições sem tecla leem zero no sensor, que o firmware inverte.
+    board.adc = [at if key in KEYS.values() else 4095 for key in range(90)]
+    board.start()
+    return board
+
+
+def real_sensors():
+    """Leituras do teclado do usuário com este firmware, soltas."""
+    rows = csv.reader(open(ROOT / "tac75-specs/dados/sensores-firmware-proprio-2026-12-24.csv", encoding="utf8"))
+    return [int(r[1]) for r in list(rows)[1:]]
+
+
+def ready(board):
+    """Até terminar a medição do repouso."""
+    while board.word("counter") < 700:
+        board.tick()
+    board.ticks(20)
+    assert not board.errors, board.errors
+    return board
+
+
+def words(flash, at, n):
+    return struct.unpack_from(f"<{n}I", flash, at - FLASH)
+
+
+def key_state(board, key):
+    raw = board.uc.mem_read(board.word_address("key_matrix") + key * SIZE, SIZE)
+    return struct.unpack("<HHHH", raw[4:12]) + (raw[17],)
+
+
+# key_state_t: filtro, 4 leituras, trigger (u16, u8, folga), distance, is_pressed
+SIZE = 20
+Board.word_address = lambda self, name: self.sym[name]
+
+
+def move(board, key, to, ms):
+    start = board.adc[key]
+    for i in range(1, ms + 1):
+        board.adc[key] = round(start + (to - start) * i / ms)
+        board.tick()
+
+
+def press(board, key, peak, settled, ms=12):
+    move(board, key, REST + peak, ms)
+    move(board, key, REST + settled, 5)
+    board.ticks(90)
+    move(board, key, REST, ms)
+    board.ticks(30)
+
+
+def test_liga_e_digita():
+    """As 83 teclas acionam com o código certo, e só elas."""
+    board = ready(boot(new_flash()))
+    assert board.touched <= OURS | {FLASH + p for p in range(0x38000, 0x40000, 0x800)}, board.touched
+    assert not board.keys_sent, board.keys_sent
+    keymap = open(BUILD.parents[2] / "keyboards/tac75he/keyboard.json", encoding="utf8").read()
+    sent = {}
+    for name, key in KEYS.items():
+        board.keys_sent.clear()
+        board.adc[key] = REST + SPAN
+        board.ticks(25)
+        assert key_state(board, key)[4] == 1, f"{name} não acionou"
+        board.adc[key] = REST
+        board.ticks(25)
+        assert key_state(board, key)[4] == 0, f"{name} não soltou"
+        if name != "Fn":
+            assert [on for on, _ in board.keys_sent] == [True, False], (name, board.keys_sent)
+            sent[name] = board.keys_sent[0][1]
+    assert len(set(sent.values())) == 82, "duas teclas com o mesmo código"
+    assert "KC_NO" in keymap
+    # Fn + F9 a F10 troca de perfil; Fn + Esc é a crase.
+    board.adc[KEYS["Fn"]] = REST + SPAN
+    board.ticks(25)
+    board.keys_sent.clear()
+    board.adc[KEYS["Esc"]] = REST + SPAN
+    board.ticks(25)
+    assert board.keys_sent == [(True, sent["Grave"])]
+
+
+def test_posicoes_sem_tecla_nao_digitam():
+    """As 7 posições vazias leem como apertadas na placa."""
+    empty = set(range(90)) - set(KEYS.values())
+    assert len(empty) == 7
+    board = boot(new_flash())
+    for key in empty:
+        board.adc[key] = 4000
+    ready(board)
+    for i in range(60):
+        for key in empty:
+            board.adc[key] = 4000 if i % 7 else 0
+        board.tick()
+    assert not board.keys_sent
+
+
+def test_folga_no_fundo():
+    """Calibra a M pelo USB e confere que o fundo mostra sempre 4,00 mm."""
+    flash = new_flash()
+    board = ready(boot(flash))
+    m = KEYS["M"]
+    board.command(66)
+    count = lambda reply: reply[1 + m // 2] >> m % 2 * 4 & 15
+    press(board, m, 400, 400)
+    assert count(board.command(67)) == 0, "um aperto pela metade não conta"
+    board.keys_sent.clear()
+    press(board, m, 695, 625)
+    assert not board.keys_sent, "não digita durante a calibração"
+    assert count(board.command(67)) == 1, "um aperto completo basta"
+    assert board.command(68)[0] == 68
+    bottom = key_state(board, m)[2] - key_state(board, m)[1]
+    # Pode medir até 8 a menos, a janela de ruído, e o repouso acompanha a leitura.
+    assert 610 <= bottom <= 627, bottom
+    other = key_state(board, KEYS["N"])
+    assert other[2] - other[1] == 650, "as outras não mudam"
+
+    # Batida forte, tecla assentada e dedo tremendo: sempre o curso inteiro.
+    move(board, m, REST + 720, 8)
+    move(board, m, REST + 630, 4)
+    board.ticks(20)
+    for i in range(60):
+        board.adc[m] = REST + 622 + i * 7 % 16
+        board.tick()
+        _, _, _, depth, pressed = key_state(board, m)
+        assert (depth, pressed) == (4000, 1), depth
+
+    # Desligar e ligar mantém a calibração.
+    board.off()
+    board = ready(boot(flash))
+    after = key_state(board, m)
+    assert after[2] - after[1] == bottom, (after, bottom, board.word("counter"))
+
+
+def test_rapid_trigger_na_folga():
+    board = ready(boot(new_flash()))
+    d = KEYS["D"]
+    config = struct.pack("<5H4B", 400, 0, 300, 100, 100, 1, 0, 0, 0)
+    assert board.command(131, 0, d, 1, *config)[0] == 131
+    assert board.command(130, 0, d)[1:15] == config
+    # Impossível: atuação dentro da folga.
+    bad = struct.pack("<5H4B", 3900, 0, 300, 100, 100, 1, 0, 0, 0)
+    assert board.command(131, 0, d, 1, *bad)[0] == 255
+    assert board.command(130, 0, d)[1:15] == config
+    for ms in (3, 40, 400):
+        move(board, d, REST + 650, ms)
+        board.ticks(15)
+        released = None
+        for r in range(650, 300, -1):
+            board.adc[d] = REST + r
+            board.ticks(2)
+            _, _, _, depth, pressed = key_state(board, d)
+            if not pressed:
+                released = depth
+                break
+        assert released is not None and 3560 <= released <= 3640, (ms, released)
+        move(board, d, REST, 5)
+        board.ticks(15)
+
+
+def test_calibracao_cancela_sozinha():
+    board = ready(boot(new_flash()))
+    board.command(66)
+    board.uc.mem_write(SYM["counter"], struct.pack("<I", board.word("counter") + 120_000))
+    board.ticks(5)
+    board.adc[KEYS["D"]] = REST + SPAN
+    board.ticks(25)
+    assert board.keys_sent, "o teclado precisa voltar a digitar"
+
+
+def test_atualizar_pelo_usb():
+    """O comando do app leva ao modo de atualização, sem mexer no bootloader."""
+    flash = new_flash()
+    before = bytes(flash[:0x4800])
+    board = ready(boot(flash))
+    try:
+        board.command(64)
+        raise AssertionError("não reiniciou")
+    except Reset:
+        board.off()
+    assert words(flash, MAILBOX, 1) == (0x55AA55AA,)
+    assert flash[:0x4800] == before and not board.errors
+    assert Board(flash, SYM).bootloader() == "atualizar"
+
+
+def hang(flash):
+    """Partida em que o firmware trava depois da trava ligada. Devolve o destino."""
+    board = Board(flash, SYM)
+    if board.bootloader() == "atualizar":
+        return "atualizar"
+    board = boot(flash, fast=True)
+    stuck = SYM["matrix_recalibrate"] & ~1
+    board.uc.mem_protect(FLASH, 0x40000, 7)
+    board.uc.mem_write(stuck, b"\xfe\xe7")  # b .
+    board.uc.mem_protect(FLASH, 0x40000, 5)
+    keep = bytes(flash[stuck - FLASH : stuck - FLASH + 2])
+    try:
+        for _ in range(9000):
+            stopped = board.pc & ~1 == stuck
+            if stopped:
+                board.regs[0x40026008] = 0  # sem sensores, só o tempo passa
+            board.tick(20 if stopped else 60_000)
+        raise AssertionError("o chip não reiniciou sozinho")
+    except Reset:
+        board.off()
+        flash[stuck - FLASH : stuck - FLASH + 2] = keep
+    assert not board.errors, board.errors
+    return "reiniciou"
+
+
+def test_firmware_travado_volta_para_atualizacao():
+    """Sem aprovação do app: três partidas ruins e o USB volta, sem tirar o cabo."""
+    flash = new_flash()
+    results = []
+    while not results or results[-1] != "atualizar":
+        results.append(hang(flash))
+        assert len(results) < 8, "nunca voltou"
+    # A quarta partida só pede a atualização e reinicia.
+    assert results == ["reiniciou"] * 4 + ["atualizar"], results
+
+
+def test_aprovado_e_travado_depois():
+    """Um defeito que só aparece depois também devolve o teclado."""
+    flash = new_flash()
+    board = ready(boot(flash))
+    assert board.command(65)[0] == 65
+    board.off()
+    assert words(flash, CONFIRM, 1) == (0xC0F1C0F1,)
+    count = 0
+    while hang(flash) != "atualizar":
+        count += 1
+        assert count < 15
+    assert count == 11, count
+
+
+def test_uso_normal_nunca_cai_em_atualizacao():
+    """600 partidas boas, com partidas curtas no meio, e a flash dando a volta."""
+    flash = new_flash()
+    board = ready(boot(flash))
+    board.command(65)
+    board.off()
+    for i in range(600):
+        board = boot(flash, fast=True)
+        try:
+            while not board.watchdog:
+                board.tick(4000)
+        except Reset:
+            raise AssertionError(f"partida {i} pediu atualização") from None
+        if i % 9 == 8:  # boa: passou de 2 s ligado
+            board.call("guard_confirm")
+        board.off()
+        assert not board.errors, board.errors
+        assert board.touched <= OURS
+    assert Board(flash, SYM).bootloader() == "aplicativo"
+
+
+def test_partida_boa_e_anotada():
+    flash = new_flash()
+    board = ready(boot(flash))
+    board.command(65)
+    board.off()
+    board = ready(boot(flash))
+    board.uc.mem_write(SYM["counter"], struct.pack("<I", 1990))
+    board.ticks(3)
+    board.off()
+    assert words(flash, LOG + 8, 2)[1] == 0xFFFFFFFF, "ainda não deu 2 s"
+    board.ticks(25)
+    board.off()
+    assert words(flash, LOG + 8, 2)[1] == 0x600D600D
+
+
+def test_queda_de_energia_em_qualquer_ponto_da_trava():
+    """Desliga a cada poucas instruções da partida. Nunca fica sem saída."""
+    base = new_flash()
+    outcomes = set()
+    for cut in range(50, 6000, 97):
+        flash = bytearray(base)
+        board = boot(flash, fast=True)
+        try:
+            board.run(board.pc, 0, count=cut)
+        except Reset:
+            pass
+        board.off()
+        assert flash[:0x5000] == base[:0x5000]
+        for _ in range(6):
+            if Board(flash, SYM).bootloader() == "atualizar":
+                outcomes.add("atualizar")
+                break
+            board = boot(flash, fast=True)
+            try:
+                while not board.watchdog:
+                    board.tick(4000)
+            except Reset:
+                pass
+            board.off()
+            assert not board.errors, board.errors
+        else:
+            raise AssertionError(f"corte em {cut}: não chegou à atualização")
+    assert outcomes == {"atualizar"}
+
+
+def test_filtro_chega_ao_valor():
+    """Subindo ou descendo, a leitura parada é a mesma."""
+    board = ready(boot(new_flash()))
+    d = KEYS["D"]
+    for target in (100, 640, 333, 640, 901, 640):
+        board.adc[d] = REST + target
+        board.ticks(60)
+        assert key_state(board, d)[0] == REST + target
+
+
+def test_sem_computador_nao_trava():
+    """Tecla apertada sem USB por 8 s: não reinicia e volta a soltar."""
+    board = ready(boot(new_flash()))
+    d = KEYS["D"]
+    board.adc[d] = REST + SPAN
+    board.ticks(8000, instructions=20_000)
+    assert board.word("counter") > 8000 and not board.reset
+    board.adc[d] = REST
+    board.ticks(25)
+    assert [on for on, _ in board.keys_sent] == [True, False]
+
+
+def test_aproveita_a_calibracao_da_akko():
+    flash = new_flash()
+    add_calibration(flash)
+    akko = bytes(flash[0x32000:0x33000])
+    board = boot(flash)
+    board.adc = real_sensors()
+    ready(board)
+    for key, (_, rest, bottom) in calibration().items():
+        span = (rest - bottom) * 7 // 8
+        state = key_state(board, key)
+        assert state[2] - state[1] == span - span // 20, (key, state, span)
+    # O pico que a Akko guardou, na escala daqui, é o fundo.
+    for key, (_, rest, bottom) in calibration().items():
+        board.adc[key] += (rest - bottom) * 7 // 8
+    board.ticks(30)
+    assert all(key_state(board, key)[3] == 4000 for key in calibration())
+    board.off()
+    assert flash[0x32000:0x33000] == akko, "a área da Akko fica intocada"
+
+
+def sensitive(board):
+    """Atuação no mínimo em todas as teclas, onde qualquer desvio aciona."""
+    for key in range(0, 90, 3):
+        config = struct.pack("<5H4B", 100, 0, 150, 100, 100, 1, 1, 0, 0)
+        assert board.command(131, 0, key, 3, *config * 3)[0] == 131
+
+
+def test_repouso_acompanha_a_partida():
+    """Como no teclado real: a leitura sobe 30 unidades depois de ligar."""
+    flash = new_flash()
+    add_calibration(flash)
+    board = boot(flash)
+    board.adc = [v - 30 for v in real_sensors()]
+    ready(board)
+    sensitive(board)
+    board.off()
+    board = boot(flash, fast=True)
+    board.adc = [v - 30 for v in real_sensors()]
+    ready(board)
+    for i in range(300):
+        board.adc = [v - 30 + min(30, i // 5) + (i * 7 + k) % 5 - 2 for k, v in enumerate(real_sensors())]
+        board.tick()
+    assert not board.keys_sent, f"digitou sozinho: {board.keys_sent[:5]}"
+    depths = [key_state(board, key)[3] for key in KEYS.values()]
+    assert max(depths) == 0, sorted(depths)[-5:]
+    # Um aperto de verdade na fase inicial sai normalmente.
+    board.adc[KEYS["D"]] += 600
+    board.ticks(20)
+    assert [on for on, _ in board.keys_sent] == [True]
+
+
+def noise(i, key):
+    """O dobro do medido no teclado: picos de 40 unidades, juntos em todas."""
+    return (i * 7919 + key * 31) % 9 - 4 + (40 if i % 97 < 12 else 0)
+
+
+def test_ruido_nao_aciona():
+    """Atuação no mínimo em todas as teclas, com o ruído do teclado real."""
+    board = ready(boot(new_flash()))
+    sensitive(board)
+    late(board)
+    keys = set(KEYS.values())
+    for i in range(1500):
+        for key in keys:
+            board.adc[key] = REST + noise(i, key)
+        board.tick(instructions=30_000)
+        if i % 10 == 0:
+            assert all(key_state(board, key)[3] == 0 for key in keys), "a tecla solta marca zero, parada"
+    assert not board.keys_sent, f"digitou sozinho: {board.keys_sent[:6]}"
+
+
+def test_segurar_no_meio_nao_solta():
+    """No meio do curso não há folga: só o cancelamento do ruído segura."""
+    board = ready(boot(new_flash()))
+    sensitive(board)
+    late(board)
+    m = KEYS["M"]
+    move(board, m, REST + 300, 8)
+    board.ticks(30)
+    for i in range(1000):
+        for key in KEYS.values():
+            board.adc[key] = REST + noise(i, key) + (300 if key == m else 0)
+        board.tick(instructions=30_000)
+    assert [on for on, _ in board.keys_sent] == [True], board.keys_sent
+
+
+def test_segurar_nao_solta():
+    """Uma tecla sensível, segurada no fundo com ruído, é um aperto só."""
+    board = ready(boot(new_flash()))
+    sensitive(board)
+    late(board)
+    m = KEYS["M"]
+    move(board, m, REST + 660, 8)
+    for i in range(1500):
+        for key in KEYS.values():
+            board.adc[key] = REST + noise(i, key) + (640 if key == m else 0)
+        board.tick(instructions=30_000)
+    move(board, m, REST, 8)
+    board.ticks(40)
+    assert [on for on, _ in board.keys_sent] == [True, False], board.keys_sent
+
+
+def late(board):
+    """Pula para depois da fase inicial."""
+    board.uc.mem_write(SYM["counter"], struct.pack("<I", 5000))
+    board.ticks(3)
+
+
+def test_dedo_apoiado_nao_vira_repouso():
+    board = ready(boot(new_flash()))
+    late(board)
+    d = KEYS["D"]
+    rest = key_state(board, d)[1]
+    board.adc[d] = REST + 40
+    board.ticks(4000, instructions=20_000)
+    assert key_state(board, d)[1] - rest <= 2, "4 s apoiado não mudam quase nada"
+    board.adc[d] = REST
+    board.ticks(30)
+    assert key_state(board, d)[3] <= 60
+
+
+def test_tecla_segurada_ao_ligar():
+    board = boot(new_flash())
+    d = KEYS["D"]
+    board.adc[d] = REST + 500
+    ready(board)
+    board.adc[d] = REST
+    board.ticks(40)
+    board.keys_sent.clear()
+    board.adc[d] = REST + SPAN
+    board.ticks(25)
+    board.adc[d] = REST
+    board.ticks(25)
+    assert [on for on, _ in board.keys_sent] == [True, False]
+
+
+def transfer(board, image):
+    blocks = [image[i : i + 64].ljust(64, b"\xff") for i in range(0, len(image), 64)]
+    total = sum(map(sum, blocks)) & 0xFFFFFF
+    board.boot_send(struct.pack("<BBHI", 0xBA, 0xC0, len(blocks), len(blocks) * 64).ljust(64, b"\0"))
+    assert board.boot_get()[:4] == struct.pack("<BBH", 0xAB, 0xC0, len(blocks))
+    for block in blocks:
+        yield
+        board.boot_send(block)
+    board.boot_send(struct.pack("<BBHI", 0xBA, 0xC2, len(blocks), total).ljust(64, b"\0"))
+    assert board.boot_get()[4] == 0x55
+
+
+def update_board(flash):
+    flash[MAILBOX - FLASH : MAILBOX - FLASH + 4] = b"\xaa\x55\xaa\x55"
+    board = Board(flash, SYM)
+    board.update_mode()
+    return board
+
+
+def test_gravar_pelo_bootloader_original():
+    """Do firmware da Akko ao nosso, com o bootloader inteiro rodando."""
+    image = bytes(new_flash()[0x5000:0x28000]).rstrip(b"\xff")
+    flash = new_flash(b"\x11" * 0x8000)
+    add_calibration(flash)
+    before = bytes(flash)
+    board = update_board(flash)
+    try:
+        for _ in transfer(board, image):
+            pass
+        board.boot_loop(5)
+        raise AssertionError("o bootloader não reiniciou")
+    except Reset:
+        board.off()
+    assert not board.errors, board.errors
+    assert flash[0x5000 : 0x5000 + len(image)] == image
+    assert flash[:0x4800] == before[:0x4800] and flash[0x28000:] == before[0x28000:]
+    ready(boot(flash))
+
+
+def test_transferencia_interrompida():
+    """Cabo ou programa parando no meio, em pontos variados: sempre dá para repetir."""
+    image = bytes(new_flash()[0x5000:0x28000]).rstrip(b"\xff")
+    for stop in (1, 2, 300):
+        flash = new_flash()
+        board = update_board(flash)
+        for count, _ in enumerate(transfer(board, image)):
+            if count == stop:
+                break
+        if stop != 2:
+            try:
+                board.boot_silence()
+                raise AssertionError("não reiniciou depois de 2 s")
+            except Reset:
+                pass
+        board.off()
+        assert flash[0x5000:0x500E] == b"AT32F405 8KMKB", "o começo já foi gravado"
+        assert Board(flash, SYM).bootloader() == "atualizar", stop
+
+
+def test_tudo_que_se_grava_volta():
+    """Gravações de 1 a 14 bytes, em posições variadas, até o registro dar a volta."""
+    flash = new_flash()
+    board = ready(boot(flash))
+    board.command(65)
+    seed = 1
+    for boots in range(4):
+        for i in range(150):
+            seed = seed * 1103515245 + 12345 & 0x7FFFFFFF
+            key = seed >> 8
+            profile, key = key % 4, KEYS[list(KEYS)[key // 4 % 83]]
+            actuation = 200 + seed % 3000
+            fields = (actuation, seed % 7 * 10, 150, 50 + seed % 500, 50 + seed % 300)
+            config = struct.pack("<5H4B", *(fields if i % 3 else (actuation, 0, 150, 400, 400)), i % 2, 0, i % 8, 0)
+            assert board.command(131, profile, key, 1, *config)[0] == 131, (fields, i)
+        cache = bytes(board.uc.mem_read(SYM["wl_cache"], 0x4000))
+        board.off()
+        assert not board.errors, board.errors
+        board = ready(boot(flash, fast=True))
+        assert bytes(board.uc.mem_read(SYM["wl_cache"], 0x4000)) == cache, f"rodada {boots}"
+
+
+def test_cabe_no_espaco():
+    app = (BUILD / "firmware.bin").read_bytes()[:-16]
+    assert APP + len(app) <= 0x08025800
+    assert len(HEADER) == 512
+    sp, reset = struct.unpack_from("<II", app)
+    assert 0x20000000 < sp <= 0x20019800 and APP < reset < APP + len(app) and reset & 1
+
+
+if __name__ == "__main__":
+    names = sys.argv[1:] or [n for n in dir() if n.startswith("test_")]
+    failed = 0
+    for name in names:
+        started = time.time()
+        try:
+            globals()[name]()
+            print(f"ok      {name} ({time.time() - started:.1f} s)", flush=True)
+        except (AssertionError, RuntimeError, Reset) as error:
+            failed += 1
+            line = error.__traceback__
+            while line.tb_next and "testar" in line.tb_next.tb_frame.f_code.co_filename:
+                line = line.tb_next
+            print(f"FALHOU  {name}, linha {line.tb_lineno}: {type(error).__name__} {error}", flush=True)
+    sys.exit(failed > 0)

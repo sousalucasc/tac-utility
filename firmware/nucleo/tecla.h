@@ -1,0 +1,86 @@
+// Do sensor até "tecla acionada". Não depende do chip: compila também no PC,
+// onde é testado por app/crates/nucleo.
+//
+// Leituras crescem ao apertar; quem chama inverte o ADC. Distâncias em µm.
+
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define CURVE_POINTS 257
+
+// Profundidade em posições igualmente espaçadas entre repouso e fundo.
+// O último ponto é o curso do switch.
+typedef struct {
+  uint16_t um[CURVE_POINTS];
+} curve_t;
+
+typedef struct {
+  uint16_t rest;
+  uint16_t bottom;
+} key_calibration_t;
+
+typedef struct {
+  uint16_t actuation;
+  uint16_t top_deadzone;
+  // Folga no fundo: a esta distância do fim do curso, a tecla já está no fundo.
+  uint16_t bottom_deadzone;
+  uint16_t press;
+  uint16_t release;
+  bool rapid_trigger;
+  bool continuous;
+} trigger_config_t;
+
+typedef struct {
+  uint16_t extremum;
+  uint8_t phase;
+} trigger_state_t;
+
+// Menor diferença aceita entre repouso e fundo. Abaixo disso é defeito ou
+// calibração incompleta.
+#define MIN_SPAN 500
+
+// Profundidade de uma leitura. Nunca muda a calibração: passar do fundo dá o
+// curso inteiro, e só. Calibração inválida dá 0, para a tecla não disparar.
+uint16_t key_depth(const curve_t *curve, key_calibration_t calibration, uint16_t reading);
+
+// Posição usada pelo acionamento, já com as deadzones.
+uint16_t key_position(const trigger_config_t *config, uint16_t depth, uint16_t travel);
+
+// Profundidade para mostrar no app: dentro da folga, o curso inteiro.
+uint16_t key_shown(const trigger_config_t *config, uint16_t depth, uint16_t travel);
+
+// Processa uma leitura e diz se a tecla está acionada.
+bool key_update(trigger_state_t *state, const trigger_config_t *config, uint16_t depth, uint16_t travel);
+
+// Recusa combinações em que a tecla nunca acionaria ou nunca soltaria.
+bool key_config_valid(const trigger_config_t *config, uint16_t travel);
+
+// Calibração do fundo de uma tecla. Um aperto completo basta; apertar de novo
+// só melhora.
+
+typedef struct {
+  uint16_t rest;
+  // Menor curso aceito, a partir do repouso. Separa aperto de meio aperto.
+  uint16_t minimum;
+  // Diferença que ainda conta como leitura parada.
+  uint16_t noise;
+  // Leituras paradas seguidas para o aperto valer.
+  uint16_t hold;
+
+  uint16_t reference;
+  uint16_t steady;
+  uint16_t settled;
+  uint16_t shallowest;
+  uint16_t deepest;
+  uint8_t presses;
+} bottom_calibration_t;
+
+void bottom_start(bottom_calibration_t *b, uint16_t rest, uint16_t minimum, uint16_t noise, uint16_t hold);
+
+// Processa uma leitura. Verdadeiro quando um aperto válido acaba de terminar.
+bool bottom_feed(bottom_calibration_t *b, uint16_t reading);
+
+// Fundo medido, ou 0 se a tecla ainda não foi apertada até o fim.
+uint16_t bottom_result(const bottom_calibration_t *b);

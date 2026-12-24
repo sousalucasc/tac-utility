@@ -1,0 +1,214 @@
+//! Perfis em arquivo: cópias feitas antes de gravar, exportação e importação.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use model::{Binding, KeySettings, Layer, Map, Settings, GENERIC_SWITCH, KEYS, SWITCHES};
+
+use crate::Snapshot;
+
+const HEADER: &str = "slot,atuacao_um,rapid_trigger,aperta_um,solta_um,topo_um,fundo_um,continuo,switch";
+/// Antes do firmware próprio não havia contínuo nem switch.
+const OLD_HEADER: &str = "slot,atuacao_um,rapid_trigger,aperta_um,solta_um,topo_um,fundo_um";
+const MAP_HEADER: &str = "camada,slot,tipo,a,b,c";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Backup {
+    pub path: PathBuf,
+    pub settings: Box<Settings>,
+}
+
+/// Pasta do app em Documentos.
+pub fn app_dir() -> PathBuf {
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
+    home.join("Documents").join("TAC75 Config")
+}
+
+pub fn default_dir() -> PathBuf {
+    app_dir().join("copias")
+}
+
+pub fn save(dir: &Path, snapshot: &Snapshot) -> io::Result<Backup> {
+    let profile = snapshot.profile.get();
+    let note = format!("firmware {:#06x}, perfil {}", snapshot.version, profile + 1);
+    create(
+        dir,
+        &format!("perfil{}-{}", profile + 1, stamp(SystemTime::now())),
+        &note,
+        &snapshot.settings,
+        snapshot.is_own(),
+    )
+}
+
+/// Memória de ajustes do firmware da Akko, calibração incluída, como está no
+/// teclado. Vale para voltar a consultar; o app não sabe regravar.
+pub fn save_memory(dir: &Path, memory: &[u8]) -> io::Result<PathBuf> {
+    let dir = dir.join("memoria");
+    fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("akko-{}.bin", stamp(SystemTime::now())));
+    fs::write(&path, memory)?;
+    if fs::read(&path)? == memory {
+        Ok(path)
+    } else {
+        Err(io::ErrorKind::InvalidData.into())
+    }
+}
+
+/// Exporta um perfil com o nome dado, trocando o que não pode em arquivo.
+pub fn export(dir: &Path, name: &str, settings: &Settings, own: bool) -> io::Result<Backup> {
+    let safe: String = name.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect();
+    let safe = safe.trim();
+    create(dir, if safe.is_empty() { "perfil" } else { safe }, "exportado", settings, own)
+}
+
+/// Grava e relê o arquivo. Uma cópia que não volta igual não vale. Nunca
+/// escreve por cima de um arquivo existente.
+fn create(dir: &Path, name: &str, note: &str, settings: &Settings, own: bool) -> io::Result<Backup> {
+    fs::create_dir_all(dir)?;
+    // O firmware da Akko não sabe o switch: quem importa usa o que já tiver.
+    let mut text = format!("# TAC75 HE, {note}\n{}\n", if own { HEADER } else { OLD_HEADER });
+    for (key, k) in KEYS.iter().zip(&settings.keys) {
+        let rt = k.rapid_trigger as u8;
+        let release = if k.split { k.release } else { k.press };
+        text += &format!(
+            "{},{},{rt},{},{release},{},{}",
+            key.slot, k.actuation, k.press, k.top_deadzone, k.bottom_deadzone
+        );
+        if own {
+            text += &format!(",{},{}", k.continuous as u8, k.switch);
+        }
+        text += "\n";
+    }
+    text += MAP_HEADER;
+    text += "\n";
+    for (n, layer) in Layer::ALL.into_iter().enumerate() {
+        for (key, Binding([a, b, c, d])) in KEYS.iter().zip(settings.map(layer)) {
+            text += &format!("{n},{},{a},{b},{c},{d}\n", key.slot);
+        }
+    }
+    for attempt in 0..100 {
+        let path = dir.join(if attempt == 0 { format!("{name}.csv") } else { format!("{name} ({attempt}).csv") });
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                io::Write::write_all(&mut file, text.as_bytes())?;
+                file.sync_all()?;
+                return match load(&path, Some(settings)) {
+                    Some(backup) if backup.settings.same_as(settings) => Ok(backup),
+                    _ => Err(io::ErrorKind::InvalidData.into()),
+                };
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+/// Arquivos antigos não têm os mapas de teclas; `current` completa o que falta.
+pub fn load(path: &Path, current: Option<&Settings>) -> Option<Backup> {
+    let text = fs::read_to_string(path).ok()?;
+    let (travel, maps) = match text.split_once(MAP_HEADER) {
+        Some((travel, maps)) => (travel, Some(maps)),
+        None => (text.as_str(), None),
+    };
+    let mut lines = travel.lines().skip(1);
+    let old = match lines.next()? {
+        HEADER => false,
+        OLD_HEADER => true,
+        _ => return None,
+    };
+    let index = |slot: u16| KEYS.iter().position(|k| k.slot as u16 == slot);
+    let numbers = |line: &str| line.split(',').map(|v| v.parse::<u16>().ok()).collect::<Option<Vec<_>>>();
+    let mut keys = [None; KEYS.len()];
+    for line in lines {
+        let mut fields = numbers(line)?;
+        let key = index(*fields.first()?)?;
+        if old {
+            let switch = current.map_or(GENERIC_SWITCH, |c| c.keys[key].switch);
+            fields.extend([0, switch as u16]);
+        }
+        let [_, actuation, rt, press, release, top_deadzone, bottom_deadzone, continuous, switch] = fields[..] else {
+            return None;
+        };
+        keys[key] = Some(KeySettings {
+            actuation,
+            rapid_trigger: rt == 1,
+            split: press != release,
+            press,
+            release,
+            continuous: continuous == 1,
+            top_deadzone,
+            bottom_deadzone,
+            switch: ((switch as usize) < SWITCHES.len()).then_some(switch as u8)?,
+        });
+    }
+    let keys: Vec<KeySettings> = keys.into_iter().collect::<Option<_>>()?;
+    let [main, fn_layer] = match maps {
+        Some(maps) => {
+            let mut read = [[None; KEYS.len()]; 2];
+            for line in maps.lines().skip(1) {
+                let [layer, slot, a, b, c, d] = numbers(line)?[..] else { return None };
+                let mut bytes = [0u8; 4];
+                for (to, from) in bytes.iter_mut().zip([a, b, c, d]) {
+                    *to = from.try_into().ok()?;
+                }
+                read.get_mut(layer as usize)?[index(slot)?] = Some(Binding(bytes));
+            }
+            let map = |m: [Option<Binding>; KEYS.len()]| -> Option<Map> {
+                m.into_iter().collect::<Option<Vec<_>>>()?.try_into().ok()
+            };
+            [map(read[0])?, map(read[1])?]
+        }
+        None => {
+            let current = current?;
+            [current.main, current.fn_layer]
+        }
+    };
+    let settings = Settings { keys: keys.try_into().ok()?, main, fn_layer };
+    Some(Backup { path: path.to_owned(), settings: Box::new(settings) })
+}
+
+/// Cópia mais recente do perfil.
+pub fn latest(dir: &Path, snapshot: &Snapshot) -> Option<Backup> {
+    let prefix = format!("perfil{}-", snapshot.profile.get() + 1);
+    let mut names: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&prefix)))
+        .collect();
+    names.sort();
+    names.iter().rev().find_map(|p| load(p, Some(&snapshot.settings)))
+}
+
+/// Data e hora em UTC, em ordem alfabética igual à cronológica.
+fn stamp(now: SystemTime) -> String {
+    let secs = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let (days, time) = ((secs / 86_400) as i64, secs % 86_400);
+    // Conversão de dias para data civil, de Howard Hinnant.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (day, month) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let year = yoe + era * 400 + (month <= 2) as i64;
+    format!("{year:04}-{month:02}-{day:02}-{:02}{:02}{:02}utc", time / 3600, time / 60 % 60, time % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn datas() {
+        let at = |s| stamp(UNIX_EPOCH + Duration::from_secs(s));
+        assert_eq!(at(0), "1970-01-01-000000utc");
+        assert_eq!(at(1_709_210_096), "2024-02-29-123456utc");
+        assert_eq!(at(1_798_113_599), "2026-12-24-115959utc");
+    }
+}

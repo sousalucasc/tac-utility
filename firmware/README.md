@@ -1,0 +1,85 @@
+# Firmware do TAC75 HE
+
+**Em uso em um TAC75 HE desde 24/12/2026**, gravado pelo USB, sem abrir o teclado. Só esse teclado foi testado. A versão atual é a 1.03.
+
+| Pasta | Conteúdo |
+|---|---|
+| `nucleo/` | Lógica das teclas em C: curvas, deadzones, Rapid Trigger e calibração. Testada por `app/crates/nucleo` |
+| `libhmk/` | Base: [Aliceria/libhmk-for-tac75](https://github.com/Aliceria/libhmk-for-tac75), commit `1981617`, GPL-3.0, com as mudanças abaixo |
+| `testes/` | TAC75 virtual: roda o binário final junto com o bootloader original |
+
+## O que mudou na libhmk
+
+- **Fundo fixo.** Só a calibração guiada muda o fundo. O original empurra o fundo a cada aperto forte.
+- **Micrômetros** no lugar da escala de 0 a 255, folga no fundo e curva por tecla.
+- **Aproveita a calibração da Akko**, que o bootloader não apaga, até você fazer a guiada.
+- **Ruído**: o repouso acompanha a leitura depois que o USB liga, o ruído comum a todas as teclas é descontado, e uma tecla só sai do zero acima de 24 unidades. Por isso, atuação abaixo de uns 0,3 a 0,4 mm aciona por volta desse ponto.
+- **Calibração com um aperto** por tecla. Aperto raso, abaixo de 3/4 do fundo conhecido, não conta.
+- **4 perfis e camada Fn**, com as 83 teclas já no mapa.
+- **Trava contra firmware travado** (`guard.c`), explicada abaixo.
+- **Comandos novos**, de 64 a 71: atualização, aprovação, calibração, profundidade em µm e troca de perfil. O `hmkconf` não serve para este firmware: o formato dos ajustes mudou.
+
+**O que ele não tem:** RGB, trava da tecla Windows, troca WASD e roda do mouse no teclado.
+
+Defeitos da base corrigidos, todos achados pelo teclado virtual:
+
+| Defeito | Efeito |
+|---|---|
+| Gravação de exatamente 2 bytes perdia o segundo | Ajuste salvo sumia ao desligar |
+| Espera infinita pelo USB em `hid_send_reports` | Apertar tecla com o PC dormindo prendia o firmware |
+| Filtro arredondava sempre para baixo | A leitura parava até 15 unidades antes do valor ao subir |
+
+## Medido no teclado
+
+| O quê | Valor |
+|---|---|
+| Leitura, comparada à do firmware da Akko | 87,5%, igual nas 83 teclas |
+| Subida depois que o USB liga | Cerca de 30 unidades |
+| Ruído comum a todas as teclas | Picos de 20 unidades, uns 0,15 mm no começo do curso |
+| Tecla parada no fundo | Varia 4 unidades |
+| Curso até o fundo | De 560 a 820 unidades, conforme a tecla |
+| Resposta a um comando pelo USB | 0,375 ms, mediana |
+
+A identidade (`COMMAND_FIRMWARE_VERSION`) também diz por que o chip ligou desta vez. "Cão de guarda" significa que o firmware travou.
+
+**Só um programa por vez.** Dois ao mesmo tempo trocam as respostas um do outro. O app e os exemplos usam uma trava para impedir isso.
+
+## Trava
+
+O bootloader original só aceita gravação pelo USB se o aplicativo pedir ou se ele não existir. Um firmware que trava ao ligar não pede nada, e aí só abrindo o teclado.
+
+`guard_boot` é a primeira coisa a rodar. Ela anota cada partida e liga o cão de guarda, que reinicia o chip se ele travar.
+
+| Situação | O que acontece |
+|---|---|
+| Firmware novo, ainda sem o ok do app | 3 partidas e a próxima abre o modo de atualização |
+| Firmware aprovado | 10 partidas ruins seguidas, com menos de 2 s ligado, abrem o modo de atualização |
+| Comando `COMMAND_UPDATE_MODE` | Abre o modo de atualização na hora |
+
+**O que a trava não cobre:** um defeito que aconteça antes dela, na inicialização do chip, ou nela mesma. Essa parte vem da base, que já roda em um TAC75, e foi testada aqui com corte de energia em vários pontos.
+
+## Compilar e testar
+
+Ferramentas instaladas em `.ferramentas/`: PlatformIO 6.2.0, com o GCC da Arm 7.2.1 e a plataforma ArteryTek `7313140`.
+
+```powershell
+py -3.12 -m venv .ferramentas/venv
+.ferramentas/venv/Scripts/python -m pip install platformio==6.2.0 pydantic unicorn
+$env:PLATFORMIO_CORE_DIR = "$PWD/.ferramentas/pio"
+cd firmware/libhmk
+../../.ferramentas/venv/Scripts/python setup.py -k tac75he
+../../.ferramentas/venv/Scripts/python -m platformio run -e tac75he
+```
+
+`firmware/empacotar.py` gera `pronto/tac75he.bin`, a imagem que o app grava. Rode depois de cada compilação, e compile o app de novo.
+
+`firmware/testes/rodar.sh` roda os testes no binário. Eles precisam do firmware oficial em `tac75-specs/firmware-oficial/`.
+
+O app também é testado contra o binário real, por `testes/servidor.py`:
+
+```powershell
+cd app
+cargo test -p device -- --ignored
+```
+
+`comparar_base.py` confere uma compilação da base **sem mudanças** contra o binário publicado. Em 24/12/2026 os 31.528 bytes bateram; só a compactação dos metadados difere, com o mesmo conteúdo.

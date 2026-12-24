@@ -1,0 +1,12 @@
+[package]
+name = "device"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+futures-channel = "0.3"
+hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
+model.workspace = true
+proto-akko.workspace = true
+proto-hmk.workspace = true
+sha2 = "0.10"

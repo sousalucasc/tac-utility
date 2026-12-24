@@ -47,7 +47,9 @@ pub enum Tone {
 
 pub fn button(id: impl Into<ElementId>, caption: &'static str, tone: Tone, enabled: bool) -> Stateful<Div> {
     let (height, size) = if tone == Tone::Primary { (40., 16.) } else { (32., 14.) };
+    let id = id.into();
     div()
+        .debug_selector(|| id.to_string())
         .id(id)
         .flex()
         .flex_none()
@@ -86,7 +88,8 @@ pub fn icon_button(id: &'static str, icon: Icon, enabled: bool) -> Stateful<Div>
         .child(icon.view(20.).text_color(if enabled { t::text() } else { t::text_muted().opacity(0.5) }))
 }
 
-pub fn toggle(id: &'static str, on: bool, enabled: bool) -> Stateful<Div> {
+/// `faded` apaga o controle. Um valor só de leitura fica desativado e legível.
+pub fn toggle(id: &'static str, on: bool, enabled: bool, faded: bool) -> Stateful<Div> {
     let knob = div().size(px(18.)).rounded_full().bg(t::sunken());
     let (icon, color) = if on { (Icon::Check, t::on_accent()) } else { (Icon::Close, t::sunken()) };
     let mark = div().flex().size(px(18.)).items_center().justify_center().child(icon.view(14.).text_color(color));
@@ -101,7 +104,7 @@ pub fn toggle(id: &'static str, on: bool, enabled: bool) -> Stateful<Div> {
         .px(px(3.))
         .rounded_full()
         .bg(if on { t::accent() } else { t::text_muted() })
-        .when(!enabled, |el| el.opacity(0.4))
+        .when(faded, |el| el.opacity(0.4))
         .when(enabled, |el| el.cursor_pointer())
         .map(|el| if on { el.child(mark).child(knob) } else { el.child(knob).child(mark) })
 }
@@ -144,6 +147,19 @@ impl Render for Tooltip {
             .text_color(t::text())
             .child(text(self.0.clone(), 13.))
     }
+}
+
+/// Linha de nome e valor.
+pub fn fact(name: &'static str, value: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .justify_between()
+        .gap(px(16.))
+        .py(px(9.))
+        .border_b_1()
+        .border_color(t::overlay_weak())
+        .child(text(name, 14.))
+        .child(text(value, 14.).font_weight(t::SEMIBOLD).text_color(t::text_strong()))
 }
 
 pub fn tooltip(message: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {

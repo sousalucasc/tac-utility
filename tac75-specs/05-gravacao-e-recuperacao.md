@@ -1,5 +1,51 @@
 # Gravação e recuperação
 
+## Pelo USB, sem abrir
+
+O usuário não vai abrir o teclado. Este passa a ser o caminho principal; o SWD, abaixo, fica como referência.
+
+**Já feito em TAC75 HE:** dois projetos gravaram a 5.02 modificada pelo bootloader original, e um deles descreve a volta à 5.02 oficial ([L30k](https://github.com/L30k), `YaBulochka/akko-tac75-he-openrgb`). Os dois partiram da 5.02. Em 24/12/2026, **este teclado fez isso partindo da 5.03, com a libhmk**: entrou em atualização em 2 s e voltou em 12 s.
+
+Conferido no código da 5.02 deste modelo:
+
+- O bootloader fica em atualização se `0x08004800` tiver `0x55AA55AA` ou se faltar `AT32F405 8KMKB` em `0x08005000`. Senão, salta para o aplicativo, **mesmo que ele esteja quebrado**.
+- Entrar em atualização apaga o aplicativo antes de receber o novo. Não há como voltar atrás no meio.
+- O comando `7F` apaga ajustes, perfis e mapas (`0x08028000` e `0x08033800` a `0x080377FF`). **Não apaga a calibração** nem o tipo de switch (`0x08032000` a `0x080337FF`).
+- Se a transferência falhar, o teclado fica em atualização e aceita tentar de novo.
+
+### A placa deste teclado
+
+Conferido pelo USB em 24/12/2026, sem abrir:
+
+| Evidência | Resultado |
+|---|---|
+| Pinos na 5.02 oficial [código] | 15 entradas e 6 linhas iguais às da libhmk do TAC75, na mesma ordem |
+| Posições sem tecla [medido] | As mesmas 7 da placa V0.1: índices 10, 11, 29, 35, 47, 53 e 75 |
+| Repouso das 83 teclas [medido] | 2598 a 3021, com ruído de até 3 unidades |
+| Memória da 5.03 [medido] | Tabelas nos mesmos endereços da 5.02 |
+
+Isso é forte, mas não é prova: a inscrição da placa não foi vista. Por isso o gravador confere de novo os sensores depois de gravar. Se eles não baterem, o firmware não é aprovado, e o teclado volta sozinho para atualização.
+
+### O gravador
+
+Fica no app, em Ajustes, Firmware (`app/crates/device/src/update.rs`).
+
+1. Recusa se houver programa da Akko aberto, mais de um teclado ou placa diferente. Até aqui nada muda.
+2. Copia a memória de ajustes e a calibração para `Documentos/TAC75 Config/copias/memoria`.
+3. Pede atualização. **O firmware antigo é apagado aqui.**
+4. Envia blocos de 64 bytes, com até 3 tentativas. O bootloader relê cada bloco e confere a soma.
+5. Espera o teclado voltar, confere os sensores e aprova.
+
+Os passos 3 a 5 foram testados com o bootloader original rodando inteiro no teclado virtual, com falhas no meio. Depois, foram usados no teclado de verdade, várias vezes, sem falha de gravação. **Não testado no teclado:** a volta à 5.02.
+
+### Copiar a memória pelo USB
+
+`8B id página` e `8A perfil FF página` não conferem limites e leem a flash de `0x08028800` até o fim, com a calibração. O programa, abaixo disso, fica fora do alcance. Só leitura: não existe comando para devolver a calibração.
+
+**O que se perde sem abrir:** a 5.03. Ela não está no servidor e não dá para copiá-la pelo USB. A volta possível é para a **5.02 oficial**.
+
+**Risco que sobra:** um firmware que trave antes da trava rodar, ou nela mesma. Nesse caso, só abrindo. Ver [firmware/README.md](../firmware/README.md).
+
 **Nada disto foi feito no seu teclado.** O procedimento vem de outra pessoa com a placa V0.1. O guia dela está em `repos/Aliceria_tac75modding/docs/`.
 
 ## Antes de tudo: backup

@@ -1,7 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod firmware;
 mod icons;
 mod keyboard;
+mod profiles;
+mod remap;
 mod screens;
 mod studio;
 #[cfg(test)]
@@ -37,7 +40,13 @@ fn main() {
             #[cfg(feature = "captura")]
             Ok(window) => studio::capture(window, cx).await,
             #[cfg(not(feature = "captura"))]
-            Ok(_) => {}
+            Ok(window) => {
+                // `--demo` abre sem procurar o teclado.
+                if !std::env::args().any(|arg| arg == "--demo") {
+                    let _ =
+                        window.update(cx, |studio, _, cx| studio.connect(device::spawn(device::Usb::default()), cx));
+                }
+            }
             Err(error) => {
                 eprintln!("não foi possível abrir a janela: {error:#}");
                 cx.update(|cx| cx.quit());

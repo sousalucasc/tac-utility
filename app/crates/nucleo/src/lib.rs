@@ -1,0 +1,118 @@
+//! Acesso à lógica em C do firmware novo (`firmware/nucleo`), para testar no PC.
+
+use std::ffi::c_void;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Calibration {
+    pub rest: u16,
+    pub bottom: u16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Config {
+    pub actuation: u16,
+    pub top_deadzone: u16,
+    pub bottom_deadzone: u16,
+    pub press: u16,
+    pub release: u16,
+    pub rapid_trigger: bool,
+    pub continuous: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct State {
+    extremum: u16,
+    phase: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BottomCalibration {
+    rest: u16,
+    minimum: u16,
+    noise: u16,
+    hold: u16,
+    reference: u16,
+    steady: u16,
+    settled: u16,
+    shallowest: u16,
+    deepest: u16,
+    presses: u8,
+}
+
+extern "C" {
+    fn curve_at(index: u8) -> *const c_void;
+    fn key_depth(curve: *const c_void, calibration: Calibration, reading: u16) -> u16;
+    fn key_shown(config: *const Config, depth: u16, travel: u16) -> u16;
+    fn key_update(state: *mut State, config: *const Config, depth: u16, travel: u16) -> bool;
+    fn key_config_valid(config: *const Config, travel: u16) -> bool;
+    fn bottom_start(b: *mut BottomCalibration, rest: u16, minimum: u16, noise: u16, hold: u16);
+    fn bottom_feed(b: *mut BottomCalibration, reading: u16) -> bool;
+    fn bottom_result(b: *const BottomCalibration) -> u16;
+}
+
+/// Curva de um tipo de switch.
+#[derive(Clone, Copy)]
+pub struct Curve(*const c_void);
+
+impl Curve {
+    pub fn new(index: u8) -> Option<Self> {
+        // SAFETY: `curve_at` aceita qualquer índice e devolve nulo fora da tabela.
+        let curve = unsafe { curve_at(index) };
+        (!curve.is_null()).then_some(Curve(curve))
+    }
+
+    pub fn depth(self, calibration: Calibration, reading: u16) -> u16 {
+        // SAFETY: o ponteiro veio de `curve_at`, não é nulo e aponta para constante.
+        unsafe { key_depth(self.0, calibration, reading) }
+    }
+
+    pub fn travel(self) -> u16 {
+        self.depth(Calibration { rest: 0, bottom: 1000 }, 1000)
+    }
+}
+
+impl Config {
+    pub fn shown(&self, depth: u16, travel: u16) -> u16 {
+        // SAFETY: referência válida; a função só lê.
+        unsafe { key_shown(self, depth, travel) }
+    }
+
+    pub fn is_valid(&self, travel: u16) -> bool {
+        // SAFETY: referência válida; a função só lê.
+        unsafe { key_config_valid(self, travel) }
+    }
+}
+
+impl State {
+    pub fn update(&mut self, config: &Config, depth: u16, travel: u16) -> bool {
+        // SAFETY: referências válidas, com o mesmo formato das structs em C.
+        unsafe { key_update(self, config, depth, travel) }
+    }
+}
+
+impl BottomCalibration {
+    pub fn new(rest: u16, minimum: u16, noise: u16, hold: u16) -> Self {
+        let mut b = BottomCalibration::default();
+        // SAFETY: referência válida, com o mesmo formato da struct em C.
+        unsafe { bottom_start(&mut b, rest, minimum, noise, hold) };
+        b
+    }
+
+    pub fn feed(&mut self, reading: u16) -> bool {
+        // SAFETY: idem.
+        unsafe { bottom_feed(self, reading) }
+    }
+
+    pub fn result(&self) -> Option<u16> {
+        // SAFETY: idem.
+        let bottom = unsafe { bottom_result(self) };
+        (bottom != 0).then_some(bottom)
+    }
+}
+
+#[cfg(test)]
+mod tests;

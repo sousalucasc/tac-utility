@@ -10,6 +10,8 @@ D:\tac75-software\
       proto-hmk\    pacotes do firmware novo, sem acesso a USB
       device\       USB, fila de comandos, backup e simulador
       model\        perfis, teclas e unidades
+      proto-hmk\    comandos do firmware próprio
+      nucleo\       testes da lógica em C do firmware
       ui\           telas e componentes em GPUI
       app\          executável
   firmware\         fork da libhmk
@@ -17,7 +19,7 @@ D:\tac75-software\
   plano\            este plano
 ```
 
-Na etapa 1 existem `proto-akko`, `model` e `tac75` (interface e executável juntos). `device` e `proto-hmk` nascem quando forem usados.
+Até a etapa 2 existem `proto-akko`, `model`, `device` e `tac75` (interface e executável juntos). O `device` tem um driver por firmware (`akko.rs` e `own.rs`), escolhido pelo VID e PID e pela resposta de identidade. Gravação, conferência e cópias são comuns aos dois.
 
 **Dependências principais:** `gpui` e `gpui_platform` 0.3.0, `hidapi` 2.6 com `windows-native`. Os componentes visuais são próprios, porque a aparência precisa seguir o Wootility. A `gpui-base` (sem estilo) entra só se o campo de texto próprio der trabalho demais.
 
@@ -63,7 +65,7 @@ A interface pergunta o que a fonte sabe fazer. O que não existe aparece desativ
 
 O app não vai fingir que funciona. Na tela, a deadzone de baixo mostra: "Neste firmware, só vale em apertos lentos".
 
-O contorno pela estabilidade do RT aparece como opção à parte, com o custo escrito ao lado: o Rapid Trigger do teclado todo fica menos sensível. **Ela só entra depois de testada no seu teclado**, na etapa 3.
+O contorno pela estabilidade do RT aparece como opção à parte, com o custo escrito ao lado: o Rapid Trigger do teclado todo fica menos sensível. **Ela só entra depois de testada no seu teclado.** Ainda não foi.
 
 ## Testes
 

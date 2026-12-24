@@ -1,14 +1,29 @@
 //! Estado do app e moldura das telas.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
 
+use device::{
+    backup, update::Step, Backup, Command, Connection, Event, LinkError, Problem, ProfileIndex, Snapshot, Stage,
+    WriteError, Writer, NOMINAL_TRAVEL,
+};
+use futures_util::{Stream, StreamExt};
 use gpui::{
     canvas, div, linear_color_stop, linear_gradient, prelude::*, px, relative, Bounds, Context, Div, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Stateful, Window,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, Render,
+    Stateful, Window,
 };
-use model::{History, KeyEngine, KeySettings, Switch, Um, KEYS, MAX_DEADZONE, MAX_SENSITIVITY, MIN_STEP, SWITCHES};
+use model::{
+    Binding, History, KeyEngine, KeySettings, Layer, Map, Settings, Um, KEYS, MAX_DEADZONE, MAX_SENSITIVITY, MIN_STEP,
+};
 
 use crate::{
+    firmware::Update,
     icons::Icon,
     theme as t,
     widgets::{button, heading, icon_button, mm, text, tooltip, Tone},
@@ -28,6 +43,7 @@ pub enum Page {
     Gamepad,
     General,
     Switches,
+    Firmware,
     Help,
 }
 
@@ -44,6 +60,7 @@ impl Page {
             Page::Gamepad => "Gamepad",
             Page::General => "Configurações gerais",
             Page::Switches => "Switch e calibração",
+            Page::Firmware => "Firmware",
             Page::Help => "Ajuda",
         }
     }
@@ -60,13 +77,14 @@ impl Page {
             Page::Gamepad => Icon::Gamepad,
             Page::General => Icon::Gear,
             Page::Switches => Icon::Switch,
+            Page::Firmware => Icon::Advanced,
             Page::Help => Icon::Help,
         }
     }
 
     fn section(self) -> Section {
         match self {
-            Page::General | Page::Switches => Section::Settings,
+            Page::General | Page::Switches | Page::Firmware => Section::Settings,
             Page::Help => Section::Help,
             _ => Section::Keyboard,
         }
@@ -80,9 +98,15 @@ impl Page {
     /// Etapa do plano em que a tela fica pronta. `None` para as que já existem.
     pub fn planned(self) -> Option<u8> {
         match self {
-            Page::Quick | Page::Actuation | Page::Rapid | Page::Switches => None,
-            Page::General | Page::Help => Some(2),
-            Page::Profiles | Page::Remap => Some(3),
+            Page::Quick
+            | Page::Actuation
+            | Page::Rapid
+            | Page::Switches
+            | Page::General
+            | Page::Profiles
+            | Page::Firmware
+            | Page::Remap => None,
+            Page::Help => Some(3),
             Page::Rgb | Page::Advanced | Page::Gamepad => Some(8),
         }
     }
@@ -97,9 +121,8 @@ enum Section {
 
 #[derive(Clone, PartialEq)]
 pub struct Profile {
-    pub keys: [KeySettings; COUNT],
+    pub settings: Settings,
     pub performance: bool,
-    pub switch: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -115,9 +138,35 @@ pub enum Field {
 
 pub enum Calibration {
     Idle,
+    /// Aviso antes de substituir a calibração do teclado.
+    Confirm,
     Rest,
-    Bottom(Box<[bool; COUNT]>),
-    Done,
+    /// Apertos que já valeram em cada tecla.
+    Bottom(Box<[u8; COUNT]>),
+    /// Quantas teclas ganharam calibração nova.
+    Done(usize),
+}
+
+/// De onde vêm os valores na tela.
+pub enum Source {
+    Demo,
+    Keyboard(Keyboard),
+}
+
+pub struct Keyboard {
+    pub snapshot: Snapshot,
+    /// Motivo da queda, quando o teclado saiu. Os últimos valores continuam na tela.
+    pub lost: Option<Problem>,
+    pub depths: [Um; COUNT],
+    /// Última tecla que se mexeu e o ponto mais fundo do aperto atual.
+    pub last: Option<(usize, Um)>,
+    /// Gravação enviada e ainda sem resposta.
+    pub pending: Option<u64>,
+    /// Por que a última gravação não valeu.
+    pub error: Option<WriteError>,
+    pub backup: Option<Backup>,
+    /// Troca de perfil pedida e ainda não lida.
+    pub switching: Option<u8>,
 }
 
 struct Drag {
@@ -125,10 +174,25 @@ struct Drag {
     before: Profile,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Field(Field),
+    /// Nome de um perfil.
+    Name(usize),
+    /// Busca da tela Remapear.
+    Search,
+}
+
 struct Edit {
-    field: Field,
+    target: Target,
     value: String,
 }
+
+const MAX_NAME: usize = 24;
+/// Profundidade em que a calibração dá a tecla como medida. O firmware só troca
+/// o fundo de quem andou o bastante e, a partir daí, informa o curso inteiro,
+/// mesmo se o aperto parou no meio.
+const BOTTOM: Um = NOMINAL_TRAVEL - 250;
 
 pub struct Studio {
     pub page: Page,
@@ -136,27 +200,68 @@ pub struct Studio {
     pub selected: [bool; COUNT],
     pub painting: Option<bool>,
     pub calibration: Calibration,
+    pub layer: Layer,
+    /// Tecla escolhida na tela Remapear.
+    pub remapping: Option<usize>,
+    pub search: String,
+    pub names: [String; 4],
+    /// Onde os nomes ficam guardados. Vazio na demonstração.
+    names_path: Option<PathBuf>,
+    /// Perfis da demonstração. O ativo fica em `profile`.
+    demo_profiles: [Profile; 4],
+    demo_active: usize,
+    /// Resultado da última exportação ou importação.
+    pub file_message: Option<String>,
     pub depth: Um,
+
     pub engine: KeyEngine,
+    pub update: Update,
+    pub source: Source,
+
+    /// Problema ao procurar o teclado, enquanto nada foi lido.
+    pub problem: Option<Problem>,
+    connection: Option<Connection>,
+    writer: Option<Writer>,
+    writes: u64,
+    window_active: bool,
     history: History<Profile>,
     drag: Option<Drag>,
     edit: Option<Edit>,
     tracks: Rc<RefCell<HashMap<Field, Bounds<Pixels>>>>,
-    focus: FocusHandle,
+    pub focus: FocusHandle,
 }
 
 impl Studio {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        cx.observe_window_activation(window, |this, window, _| this.window_active = window.is_window_active()).detach();
+        let demo = Profile { settings: Settings::default(), performance: false };
         Studio {
             page: Page::Quick,
-            profile: Profile { keys: [KeySettings::default(); COUNT], performance: false, switch: 0 },
+            profile: demo.clone(),
             selected: [false; COUNT],
             painting: None,
             calibration: Calibration::Idle,
+            layer: Layer::Main,
+            remapping: None,
+            search: String::new(),
+            names: std::array::from_fn(|i| format!("Perfil {}", i + 1)),
+            names_path: None,
+            demo_profiles: std::array::from_fn(|_| demo.clone()),
+            demo_active: 0,
+            file_message: None,
             depth: 0,
+
             engine: KeyEngine::default(),
+            update: Update::Idle,
+            source: Source::Demo,
+
+            problem: None,
+            connection: None,
+            writer: None,
+            writes: 0,
+            window_active: true,
             history: History::default(),
             drag: None,
             edit: None,
@@ -165,12 +270,401 @@ impl Studio {
         }
     }
 
-    pub fn switch(&self) -> &'static Switch {
-        &SWITCHES[self.profile.switch]
+    /// Passa a acompanhar o teclado. A tarefa é encerrada junto com o app.
+    pub fn connect(
+        &mut self,
+        (connection, events): (Connection, impl Stream<Item = Event> + Unpin + 'static),
+        cx: &mut Context<Self>,
+    ) {
+        let writer = connection.writer();
+        self.connection = Some(connection);
+        self.load_names(backup::app_dir().join("nomes.txt"));
+        self.follow(writer, events, cx);
+        cx.on_app_quit(|this, _| {
+            this.connection = None;
+            async {}
+        })
+        .detach();
+    }
+
+    pub fn follow(
+        &mut self,
+        writer: Writer,
+        events: impl Stream<Item = Event> + Unpin + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.writer = Some(writer);
+        cx.spawn(async move |this, cx| {
+            // O teclado manda centenas de eventos por segundo. Junta os que chegaram
+            // em um redesenho por vez, com folga maior em segundo plano, para não
+            // gastar processador durante um jogo.
+            let mut ready = events.ready_chunks(256);
+            while let Some(batch) = ready.next().await {
+                let alive = this.update(cx, |this, cx| {
+                    batch.into_iter().for_each(|event| this.on_event(event));
+                    cx.notify();
+                    this.window_active
+                });
+                let pause = match alive {
+                    Ok(true) => Duration::from_millis(16),
+                    Ok(false) => Duration::from_millis(100),
+                    Err(_) => break,
+                };
+                cx.background_executor().timer(pause).await;
+            }
+        })
+        .detach();
+    }
+
+    pub fn on_event(&mut self, event: Event) {
+        match (event, &mut self.source) {
+            (Event::Updating(step, ratio), _) => self.update = Update::Running(step, ratio),
+            (Event::Updated(target, result), _) => {
+                self.update = match result {
+                    Ok(()) => Update::Done(target),
+                    Err(error) => Update::Failed(error),
+                };
+            }
+            // Há uma edição a caminho: a resposta dela traz o estado final.
+            (Event::Connected(_), Source::Keyboard(Keyboard { lost: None, pending: Some(_), .. })) => {}
+            (Event::Connected(snapshot), Source::Keyboard(k))
+                if k.lost.is_none()
+                    && snapshot.matches(&self.profile.settings)
+                    && k.snapshot.profile == snapshot.profile =>
+            {
+                k.snapshot = *snapshot;
+            }
+            (Event::Connected(snapshot), _) => {
+                self.edit = None;
+                self.drag = None;
+                self.calibration = Calibration::Idle;
+                self.history = History::default();
+                self.problem = None;
+                self.profile.settings = snapshot.settings.clone();
+                self.profile.performance = false;
+                self.source = Source::Keyboard(Keyboard {
+                    snapshot: *snapshot,
+                    lost: None,
+                    depths: [0; COUNT],
+                    last: None,
+                    pending: None,
+                    error: None,
+                    backup: None,
+                    switching: None,
+                });
+                self.remapping = None;
+            }
+            (Event::Applied(id, snapshot), Source::Keyboard(k)) => {
+                k.snapshot = *snapshot;
+                if k.pending == Some(id) {
+                    k.pending = None;
+                }
+            }
+            (Event::Rejected(id, error, snapshot), Source::Keyboard(k)) => {
+                k.error = Some(error);
+                if k.pending == Some(id) {
+                    // O app volta a mostrar o que está de fato no teclado.
+                    k.pending = None;
+                    self.profile.settings = snapshot.settings.clone();
+                    self.history = History::default();
+                    self.edit = None;
+                    self.drag = None;
+                }
+                k.snapshot = *snapshot;
+            }
+            (Event::Backup(backup), Source::Keyboard(k)) => k.backup = Some(backup),
+            (Event::Presses(presses), Source::Keyboard(_)) => {
+                if let Calibration::Bottom(done) = &mut self.calibration {
+                    *done = presses;
+                }
+            }
+            (Event::Calibration(stage), Source::Keyboard(_)) => {
+                let needed = device::PRESSES;
+                self.calibration = match (stage, &self.calibration) {
+                    (Stage::Rest, _) => Calibration::Rest,
+                    (Stage::Bottom, _) => Calibration::Bottom(Box::new([0; COUNT])),
+                    (Stage::Done, Calibration::Bottom(done)) => {
+                        Calibration::Done(done.iter().filter(|d| **d >= needed).count())
+                    }
+                    (Stage::Done, _) | (Stage::Cancelled, _) => Calibration::Idle,
+                };
+            }
+            (
+                Event::Applied(..) | Event::Rejected(..) | Event::Backup(_) | Event::Calibration(_) | Event::Presses(_),
+                Source::Demo,
+            ) => {}
+            (Event::Depth(key, depth), Source::Keyboard(k)) => {
+                let deepest = match k.last {
+                    Some((last, deepest)) if last == key && k.depths[key] > 0 => deepest.max(depth),
+                    _ => depth,
+                };
+                k.depths[key] = depth;
+                // O firmware da Akko não conta apertos: vale a profundidade.
+                if let (Calibration::Bottom(done), false) = (&mut self.calibration, k.snapshot.is_own()) {
+                    done[key] |= (depth >= BOTTOM) as u8;
+                }
+
+                k.last = Some((key, deepest));
+            }
+            (Event::Depth(..), Source::Demo) => {}
+            (Event::Disconnected(problem), Source::Keyboard(k)) => {
+                k.lost = Some(problem);
+                k.switching = None;
+                self.calibration = Calibration::Idle;
+
+                k.pending = None;
+                k.depths = [0; COUNT];
+                k.last = None;
+            }
+            (Event::Disconnected(problem), Source::Demo) => self.problem = Some(problem),
+        }
+    }
+
+    pub fn keyboard_data(&self) -> Option<&Keyboard> {
+        match &self.source {
+            Source::Keyboard(k) => Some(k),
+            Source::Demo => None,
+        }
+    }
+
+    /// Conectado ao firmware próprio.
+    pub fn is_own(&self) -> bool {
+        self.keyboard_data().is_some_and(|k| k.snapshot.is_own())
+    }
+
+    /// Conectado ao firmware da Akko, que tem limites que o app precisa avisar.
+    pub fn is_akko(&self) -> bool {
+        self.keyboard_data().is_some_and(|k| !k.snapshot.is_own())
+    }
+
+    /// Apertos para a calibração dar a tecla como pronta.
+    pub fn presses_needed(&self) -> u8 {
+        device::PRESSES
+    }
+
+    pub fn is_demo(&self) -> bool {
+        matches!(self.source, Source::Demo)
+    }
+
+    /// Um teclado parado em atualização, sem firmware.
+    pub fn is_waiting_firmware(&self) -> bool {
+        let updating = Some(Problem::Link(LinkError::Updating));
+        self.keyboard_data().map_or(self.problem, |k| k.lost) == updating
+    }
+
+    pub fn can_install(&self) -> bool {
+        self.writer.is_some()
+            && !self.is_updating()
+            && (self.is_waiting_firmware() || !self.is_demo() && self.can_switch())
+    }
+
+    /// Começa a troca já confirmada na tela.
+    pub fn install(&mut self) {
+        if !self.can_install() {
+            return;
+        }
+        if let Update::Confirm(image) = std::mem::replace(&mut self.update, Update::Idle) {
+            self.update = Update::Running(Step::Saving, 0.);
+            self.send(Command::Install(image));
+        }
+    }
+
+    pub fn can_edit(&self) -> bool {
+        if self.is_updating() {
+            return false;
+        }
+        match &self.source {
+            Source::Demo => true,
+            Source::Keyboard(k) => k.lost.is_none() && k.switching.is_none() && !self.is_calibrating(),
+        }
+    }
+
+    /// Manda o estado atual para o teclado. A tarefa grava só as diferenças.
+    fn push(&mut self) {
+        let (Source::Keyboard(k), Some(writer)) = (&mut self.source, &self.writer) else { return };
+        if k.lost.is_some() || (k.pending.is_none() && k.snapshot.matches(&self.profile.settings)) {
+            return;
+        }
+        self.writes += 1;
+        k.pending = Some(self.writes);
+        k.error = None;
+        writer.apply(self.writes, self.profile.settings.clone());
+    }
+
+    pub fn undo(&mut self) {
+        if self.can_edit() {
+            self.history.undo(&mut self.profile);
+            self.push();
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if self.can_edit() {
+            self.history.redo(&mut self.profile);
+            self.push();
+        }
+    }
+
+    /// Volta aos ajustes da cópia. É uma edição comum, então dá para desfazer.
+    pub fn restore_backup(&mut self) {
+        if let Some(settings) = self.keyboard_data().and_then(|k| k.backup.as_ref()).map(|b| *b.settings.clone()) {
+            self.change(|this| this.profile.settings = this.accept(settings));
+        }
+    }
+
+    /// Traz ajustes de um arquivo para o que o firmware conectado sabe fazer.
+    fn accept(&self, settings: Settings) -> Settings {
+        self.keyboard_data().map_or(settings.clone(), |k| k.snapshot.accept(settings))
+    }
+
+    fn send(&self, command: Command) {
+        if let Some(writer) = &self.writer {
+            writer.send(command);
+        }
+    }
+
+    // Perfis
+
+    pub fn active_profile(&self) -> usize {
+        match &self.source {
+            Source::Demo => self.demo_active,
+            Source::Keyboard(k) => k.snapshot.profile.get() as usize,
+        }
+    }
+
+    /// Pode trocar de perfil: nada gravando nem calibrando.
+    pub fn can_switch(&self) -> bool {
+        self.can_edit() && self.keyboard_data().is_none_or(|k| k.pending.is_none())
+    }
+
+    pub fn select_profile(&mut self, index: usize) {
+        if !self.can_switch() || index == self.active_profile() {
+            return;
+        }
+        match &mut self.source {
+            Source::Demo => {
+                let next = self.demo_profiles[index].clone();
+                self.demo_profiles[self.demo_active] = std::mem::replace(&mut self.profile, next);
+                self.demo_active = index;
+                self.history = History::default();
+            }
+            Source::Keyboard(k) => {
+                let Some(profile) = ProfileIndex::new(index as u8) else { return };
+                k.switching = Some(profile.get());
+                self.send(Command::SelectProfile(profile));
+            }
+        }
+    }
+
+    fn load_names(&mut self, path: PathBuf) {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            for (name, line) in self.names.iter_mut().zip(text.lines()) {
+                if !line.trim().is_empty() {
+                    *name = line.trim().chars().take(MAX_NAME).collect();
+                }
+            }
+        }
+        self.names_path = Some(path);
+    }
+
+    fn rename(&mut self, index: usize, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        self.names[index] = name.to_string();
+        if let Some(path) = &self.names_path {
+            let saved = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+            if saved.and_then(|_| std::fs::write(path, self.names.join("\n"))).is_err() {
+                self.file_message = Some("Não deu para guardar o nome em Documentos.".into());
+            }
+        }
+    }
+
+    pub fn start_rename(&mut self, index: usize) {
+        self.commit_edit();
+        self.edit = Some(Edit { target: Target::Name(index), value: self.names[index].clone() });
+    }
+
+    /// Texto em edição do nome de um perfil.
+    pub fn renaming(&self, index: usize) -> Option<&str> {
+        self.edit.as_ref().filter(|e| e.target == Target::Name(index)).map(|e| e.value.as_str())
+    }
+
+    pub fn export_to(&mut self, dir: &Path) {
+        let name = &self.names[self.active_profile()];
+        self.file_message = Some(match backup::export(dir, name, &self.profile.settings, !self.is_akko()) {
+            Ok(file) => format!("Exportado para {}", file.path.display()),
+            Err(_) => "Não deu para exportar em Documentos.".into(),
+        });
+    }
+
+    pub fn import_from(&mut self, path: &Path) {
+        if !self.can_edit() {
+            return;
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.file_message = Some(match backup::load(path, Some(&self.profile.settings)) {
+            Some(file) => {
+                self.change(|this| this.profile.settings = this.accept(*file.settings));
+                format!("{name} importado para este perfil. Ctrl+Z desfaz.")
+            }
+            None => format!("{name} não é um perfil válido. Nada mudou."),
+        });
+    }
+
+    pub fn choose_import(&mut self, cx: &mut Context<Self>) {
+        let options = PathPromptOptions { files: true, directories: false, multiple: false, prompt: None };
+        let chosen = cx.prompt_for_paths(options);
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = chosen.await {
+                let _ = this.update(cx, |this, cx| {
+                    paths.first().into_iter().for_each(|path| this.import_from(path));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    // Remapear
+
+    pub fn remap(&mut self, key: usize, binding: Binding) {
+        let layer = self.layer;
+        self.change(|this| this.profile.settings.map_mut(layer)[key] = binding);
+    }
+
+    pub fn start_search(&mut self) {
+        self.commit_edit();
+        self.edit = Some(Edit { target: Target::Search, value: std::mem::take(&mut self.search) });
+    }
+
+    /// Texto da busca enquanto é digitado.
+    pub fn searching(&self) -> Option<&str> {
+        self.edit.as_ref().filter(|e| e.target == Target::Search).map(|e| e.value.as_str())
+    }
+
+    pub fn reset_layer(&mut self) {
+        let layer = self.layer;
+        let factory = self.factory(layer);
+        self.change(|this| *this.profile.settings.map_mut(layer) = factory);
+    }
+
+    /// Mapa de fábrica no firmware conectado.
+    pub fn factory(&self, layer: Layer) -> Map {
+        self.keyboard_data().map_or(*layer.defaults(), |k| k.snapshot.factory(layer))
+    }
+
+    pub fn supports(&self, binding: Binding) -> bool {
+        self.keyboard_data().is_none_or(|k| k.snapshot.supports(binding))
+    }
+
+    pub fn is_remapped(&self, layer: Layer, key: usize) -> bool {
+        self.profile.settings.map(layer)[key] != self.factory(layer)[key]
     }
 
     pub fn selection(&self) -> impl Iterator<Item = &KeySettings> {
-        self.selected.iter().zip(&self.profile.keys).filter(|(on, _)| **on).map(|(_, k)| k)
+        self.selected.iter().zip(&self.profile.settings.keys).filter(|(on, _)| **on).map(|(_, k)| k)
     }
 
     pub fn has_selection(&self) -> bool {
@@ -181,15 +675,19 @@ impl Studio {
     /// só para mostrar o controle desativado.
     pub fn common<T: PartialEq>(&self, get: impl Fn(&KeySettings) -> T) -> Option<T> {
         let mut keys = self.selection();
-        let first = get(keys.next().unwrap_or(&self.profile.keys[0]));
+        let first = get(keys.next().unwrap_or(&self.profile.settings.keys[0]));
         keys.all(|k| get(k) == first).then_some(first)
     }
 
     /// Edita o perfil com desfazer.
     pub fn change(&mut self, edit: impl FnOnce(&mut Self)) {
+        if !self.can_edit() {
+            return;
+        }
         let before = self.profile.clone();
         edit(self);
         self.history.commit(before, &self.profile);
+        self.push();
     }
 
     pub fn change_selected(&mut self, edit: impl Fn(&mut KeySettings)) {
@@ -197,29 +695,58 @@ impl Studio {
     }
 
     fn edit_selected(&mut self, edit: impl Fn(&mut KeySettings)) {
-        let travel = self.switch().travel;
-        for (on, key) in self.selected.iter().zip(self.profile.keys.iter_mut()) {
+        if !self.can_edit() {
+            return;
+        }
+        for (on, key) in self.selected.iter().zip(self.profile.settings.keys.iter_mut()) {
             if *on {
                 edit(key);
-                *key = key.clamped(travel);
+                *key = key.clamped(key.travel());
             }
         }
     }
 
-    pub fn choose_switch(&mut self, index: usize) {
+    /// Curso das teclas selecionadas: o menor, se houver switches diferentes. Sem
+    /// seleção, o da primeira tecla.
+    pub fn travel(&self) -> Um {
+        let first = self.profile.settings.keys[0].travel();
+        self.selection().map(KeySettings::travel).min().unwrap_or(first)
+    }
+
+    pub fn travel_of(&self, key: usize) -> Um {
+        self.profile.settings.keys[key].travel()
+    }
+
+    /// Só o firmware próprio usa a curva do switch escolhido.
+    pub fn can_choose_switch(&self) -> bool {
+        !self.is_akko()
+    }
+
+    /// Troca o switch das teclas selecionadas ou, sem seleção, de todas.
+    pub fn choose_switch(&mut self, index: u8) {
+        if !self.can_choose_switch() {
+            return;
+        }
+        let all = !self.has_selection();
         self.change(|this| {
-            this.profile.switch = index;
-            let travel = this.switch().travel;
-            for key in &mut this.profile.keys {
-                *key = key.clamped(travel);
+            for (on, key) in this.selected.iter().zip(&mut this.profile.settings.keys) {
+                if *on || all {
+                    key.switch = index;
+                    *key = key.clamped(key.travel());
+                }
             }
         });
+    }
+
+    /// Clicar no desenho escolhe teclas nesta tela.
+    pub fn selecting(&self) -> bool {
+        self.page.uses_selection() || self.page == Page::Switches && self.can_choose_switch() && !self.is_calibrating()
     }
 
     // Campos numéricos e controles deslizantes
 
     pub fn range(&self, field: Field) -> (Um, Um) {
-        let travel = self.switch().travel;
+        let travel = self.travel();
         match field {
             Field::Actuation => (MIN_STEP, travel - MIN_STEP),
             Field::Press | Field::Release => (MIN_STEP, MAX_SENSITIVITY),
@@ -251,7 +778,7 @@ impl Studio {
             Field::Simulation => {
                 self.depth = value;
                 let settings = self.simulated_key();
-                let travel = self.switch().travel;
+                let travel = self.travel();
                 self.engine.update(value, &settings, travel);
             }
         }
@@ -259,7 +786,7 @@ impl Studio {
 
     /// Tecla usada na simulação: a primeira selecionada.
     pub fn simulated_key(&self) -> KeySettings {
-        *self.selection().next().unwrap_or(&self.profile.keys[0])
+        *self.selection().next().unwrap_or(&self.profile.settings.keys[0])
     }
 
     #[cfg(test)]
@@ -290,6 +817,8 @@ impl Studio {
                 self.set_value(Field::Simulation, 0);
             }
             self.history.commit(drag.before, &self.profile);
+            // Só ao soltar, para não gravar a cada passo do arraste.
+            self.push();
         }
     }
 
@@ -349,7 +878,7 @@ impl Studio {
     }
 
     pub fn number(&self, field: Field, enabled: bool, cx: &mut Context<Self>) -> Div {
-        let editing = self.edit.as_ref().filter(|e| e.field == field);
+        let editing = self.edit.as_ref().filter(|e| e.target == Target::Field(field));
         let shown = match (editing, self.value(field)) {
             (Some(edit), _) => format!("{}|", edit.value),
             (None, Some(value)) => mm(value),
@@ -379,7 +908,7 @@ impl Studio {
                             MouseButton::Left,
                             cx.listener(move |this, _: &MouseDownEvent, window, cx| {
                                 this.commit_edit();
-                                this.edit = Some(Edit { field, value: String::new() });
+                                this.edit = Some(Edit { target: Target::Field(field), value: String::new() });
                                 window.focus(&this.focus, cx);
                                 cx.stop_propagation();
                                 cx.notify();
@@ -390,10 +919,16 @@ impl Studio {
             .child(text("mm", 13.).font_weight(t::SEMIBOLD))
     }
 
-    fn commit_edit(&mut self) {
+    pub fn commit_edit(&mut self) {
         let Some(edit) = self.edit.take() else { return };
-        if let Ok(value) = edit.value.replace(',', ".").parse::<f32>() {
-            self.change(|this| this.set_value(edit.field, (value.clamp(0., 60.) * 1000.).round() as Um));
+        match edit.target {
+            Target::Field(field) => {
+                if let Ok(value) = edit.value.replace(',', ".").parse::<f32>() {
+                    self.change(|this| this.set_value(field, (value.clamp(0., 60.) * 1000.).round() as Um));
+                }
+            }
+            Target::Name(index) => self.rename(index, &edit.value),
+            Target::Search => self.search = edit.value,
         }
     }
 
@@ -401,8 +936,8 @@ impl Studio {
         let stroke = &event.keystroke;
         if stroke.modifiers.control {
             match stroke.key.as_str() {
-                "z" => self.history.undo(&mut self.profile),
-                "y" => self.history.redo(&mut self.profile),
+                "z" => self.undo(),
+                "y" => self.redo(),
                 "a" => self.selected = [true; COUNT],
                 _ => return,
             }
@@ -424,8 +959,14 @@ impl Studio {
             }
             _ => {
                 let typed = stroke.key_char.as_deref().unwrap_or(&stroke.key);
-                let ok = typed.chars().all(|c| c.is_ascii_digit() || c == ',' || c == '.');
-                if ok && edit.value.len() + typed.len() <= 4 {
+                let (ok, limit) = match edit.target {
+                    Target::Field(_) => (typed.chars().all(|c| c.is_ascii_digit() || c == ',' || c == '.'), 4),
+                    // Sem `key_char`, a tecla não escreve nada, como as setas.
+                    Target::Name(_) | Target::Search => {
+                        (stroke.key_char.is_some() && !typed.chars().any(char::is_control), MAX_NAME)
+                    }
+                };
+                if ok && edit.value.chars().count() + typed.chars().count() <= limit {
                     edit.value.push_str(typed);
                 }
             }
@@ -433,16 +974,26 @@ impl Studio {
         cx.notify();
     }
 
-    // Calibração simulada, enquanto não há teclado conectado
+    // Calibração
+
+    fn is_calibrating(&self) -> bool {
+        matches!(self.calibration, Calibration::Rest | Calibration::Bottom(_))
+    }
 
     pub fn start_calibration(&mut self, cx: &mut Context<Self>) {
+        if !self.is_demo() {
+            if self.can_switch() {
+                self.calibration = Calibration::Rest;
+                self.send(Command::StartCalibration);
+            }
+            return;
+        }
         self.calibration = Calibration::Rest;
-        self.selected = [false; COUNT];
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             this.update(cx, |this, cx| {
                 if matches!(this.calibration, Calibration::Rest) {
-                    this.calibration = Calibration::Bottom(Box::new([false; COUNT]));
+                    this.calibration = Calibration::Bottom(Box::new([0; COUNT]));
                     cx.notify();
                 }
             })
@@ -451,15 +1002,31 @@ impl Studio {
         .detach();
     }
 
-    /// Marca a tecla como calibrada. Devolve falso fora da calibração.
+    pub fn cancel_calibration(&mut self) {
+        if self.is_demo() {
+            self.calibration = Calibration::Idle;
+        } else {
+            self.send(Command::CancelCalibration);
+        }
+    }
+
+    pub fn finish_calibration(&mut self) {
+        if !self.is_demo() {
+            // A tarefa confirma com `Stage::Done`, depois de salvar.
+            self.send(Command::FinishCalibration);
+        } else if let Calibration::Bottom(done) = &self.calibration {
+            self.calibration = Calibration::Done(done.iter().filter(|d| **d > 0).count());
+        }
+    }
+
+    /// Na demonstração, clicar no desenho faz o papel do aperto. Devolve falso
+    /// quando o clique não é para a calibração.
     pub fn calibration_press(&mut self, index: usize) -> bool {
+        let demo = self.is_demo();
         match &mut self.calibration {
             Calibration::Rest => true,
             Calibration::Bottom(done) => {
-                done[index] = true;
-                if done.iter().all(|d| *d) {
-                    self.calibration = Calibration::Done;
-                }
+                done[index] |= demo as u8;
                 true
             }
             _ => false,
@@ -469,8 +1036,14 @@ impl Studio {
     // Moldura
 
     fn go(&mut self, page: Page) {
+        // Sair da tela no meio da calibração deixaria o teclado sem digitar.
+        if self.is_calibrating() && !self.is_demo() || self.is_updating() {
+            return;
+        }
+        self.update = Update::Idle;
         self.commit_edit();
         self.calibration = Calibration::Idle;
+        self.file_message = None;
         self.page = page;
     }
 
@@ -546,7 +1119,7 @@ impl Studio {
                     &[Page::Actuation, Page::Rapid, Page::Rgb, Page::Remap, Page::Advanced, Page::Gamepad],
                 ),
             ],
-            Section::Settings => &[("Ajustes do Teclado", &[Page::General, Page::Switches])],
+            Section::Settings => &[("Ajustes do Teclado", &[Page::General, Page::Switches, Page::Firmware])],
             Section::Help => &[("Ajuda", &[Page::Help])],
         };
         let title = match self.page.section() {
@@ -584,6 +1157,11 @@ impl Studio {
     }
 
     fn device_card(&self) -> Div {
+        let device = match self.keyboard_data() {
+            None => "Teclado de demonstração".to_string(),
+            Some(k) if k.lost.is_some() => "Desconectado".into(),
+            Some(k) => format!("Firmware {}", version(k.snapshot.version)),
+        };
         div()
             .flex()
             .items_center()
@@ -606,13 +1184,15 @@ impl Studio {
                 div()
                     .flex()
                     .flex_col()
-                    .child(text("Teclado de demonstração", 12.))
+                    .child(text(device, 12.))
                     .child(text("Akko TAC75 HE", 16.).font_weight(t::BOLD).text_color(t::text_strong())),
             )
     }
 
     fn top_bar(&self, cx: &mut Context<Self>) -> Div {
         let (undo, redo) = (self.history.can_undo(), self.history.can_redo());
+        let profile = self.names[self.active_profile()].clone();
+        let (status, color, detail) = self.status();
         div()
             .flex()
             .flex_none()
@@ -634,34 +1214,64 @@ impl Studio {
                     .bg(t::sunken())
                     .child(Icon::Keyboard.view(22.).text_color(t::text_strong())),
             )
-            .child(heading("Perfil de demonstração", 16.))
+            .child(heading(profile, 16.))
             .child(div().flex_1())
             .child(icon_button("desfazer", Icon::Undo, undo).tooltip(tooltip("Desfazer (Ctrl+Z)")).when(undo, |el| {
                 el.on_click(cx.listener(|this, _, _, cx| {
-                    this.history.undo(&mut this.profile);
+                    this.undo();
                     cx.notify();
                 }))
             }))
             .child(icon_button("refazer", Icon::Redo, redo).tooltip(tooltip("Refazer (Ctrl+Y)")).when(redo, |el| {
                 el.on_click(cx.listener(|this, _, _, cx| {
-                    this.history.redo(&mut this.profile);
+                    this.redo();
                     cx.notify();
                 }))
             }))
             .child(
                 div()
-                    .id("modo-demo")
+                    .id("situacao")
                     .flex()
                     .items_center()
                     .h(px(40.))
                     .px(px(14.))
                     .rounded(px(6.))
                     .border_1()
-                    .border_color(t::accent())
-                    .text_color(t::accent())
-                    .child(text("Modo demo", 16.).font_weight(t::SEMIBOLD))
-                    .tooltip(tooltip("Nenhum teclado conectado. Nada do que você mudar aqui é gravado.")),
+                    .border_color(color)
+                    .text_color(color)
+                    .child(text(status, 16.).font_weight(t::SEMIBOLD))
+                    .tooltip(tooltip(detail)),
             )
+    }
+
+    fn status(&self) -> (&'static str, gpui::Hsla, &'static str) {
+        match &self.source {
+            _ if self.is_updating() => ("Gravando", t::accent(), "Trocando o firmware. Não tire o cabo."),
+            Source::Keyboard(Keyboard { lost: None, .. }) if self.is_calibrating() => {
+                ("Calibrando", t::accent(), "Enquanto a calibração dura, o teclado não digita.")
+            }
+            Source::Keyboard(Keyboard { lost: None, switching: Some(_), .. }) => {
+                ("Trocando…", t::accent(), "Lendo o outro perfil do teclado.")
+            }
+            Source::Keyboard(Keyboard { lost: None, pending: Some(_), .. }) => {
+                ("Gravando…", t::accent(), "Gravando no teclado e conferindo.")
+            }
+            Source::Keyboard(Keyboard { lost: None, error: Some(error), .. }) => {
+                ("Não gravado", t::danger(), explain_write(*error))
+            }
+            Source::Keyboard(Keyboard { lost: None, .. }) => {
+                ("Conectado", t::success(), "O que você muda aqui é gravado no teclado.")
+            }
+            Source::Keyboard(Keyboard { lost: Some(problem), .. }) => ("Desconectado", t::danger(), explain(*problem)),
+            Source::Demo => (
+                "Modo demo",
+                t::accent(),
+                match self.problem {
+                    Some(problem) => explain(problem),
+                    None => "Nada do que você mudar aqui é gravado.",
+                },
+            ),
+        }
     }
 
     fn page_title(&self, cx: &mut Context<Self>) -> Div {
@@ -676,7 +1286,7 @@ impl Studio {
             .mb(px(16.))
             .gap(px(8.))
             .child(heading(self.page.title(), 24.).flex_1());
-        if !self.page.uses_selection() {
+        if !self.selecting() {
             return bar;
         }
         bar.child(button("todas", "Selecionar todas as teclas", Tone::Secondary, !all).when(!all, |el| {
@@ -748,11 +1358,54 @@ impl Render for Studio {
                     .px(px(32.))
                     .py(px(16.))
                     .child(self.top_bar(cx))
-                    .child(self.keyboard(cx).flex_none().mt(px(16.)))
+                    .when(self.page != Page::Profiles, |el| {
+                        let keyboard = self.keyboard(cx).flex_none().mt(px(16.));
+                        if self.page != Page::Remap {
+                            return el.child(keyboard);
+                        }
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .justify_center()
+                                .gap(px(32.))
+                                .child(self.layers(cx))
+                                .child(keyboard),
+                        )
+                    })
                     .child(self.page_title(cx))
                     .child(self.screen(cx).flex_none()),
             )
     }
+}
+
+pub fn explain_write(error: WriteError) -> &'static str {
+    match error {
+        WriteError::Conflict => "Outro programa mudou o teclado. O app mostra os valores atuais; refaça o ajuste.",
+        WriteError::Backup => "Não deu para salvar a cópia em Documentos, então nada foi gravado.",
+        WriteError::Invalid => "Algum valor está fora do que o teclado aceita. Nada foi gravado.",
+        WriteError::Mismatch { restored: true } => {
+            "O teclado não aceitou o ajuste. Os valores anteriores foram restaurados."
+        }
+        WriteError::Mismatch { restored: false } => {
+            "O teclado não aceitou o ajuste nem a volta. Confira os valores e use a cópia em Configurações gerais."
+        }
+    }
+}
+
+pub fn explain(problem: Problem) -> &'static str {
+    match problem {
+        Problem::Link(LinkError::NotFound) => "Nenhum TAC75 HE encontrado. Conecte pelo cabo USB.",
+        Problem::Link(LinkError::InUse) => "Este app já está aberto em outra janela, ou há um teste rodando.",
+        Problem::Link(LinkError::Updating) => "O teclado está em atualização. Conclua em Ajustes, na tela Firmware.",
+        Problem::Link(LinkError::Lost) => "A conexão caiu. O app volta a ler sozinho quando o teclado responder.",
+        Problem::Unstable => "Outro programa está usando o teclado. Feche o Akko Hub e aguarde.",
+    }
+}
+
+/// 0x0503 como "5.03".
+pub fn version(v: u16) -> String {
+    format!("{:x}.{:02x}", v >> 8, v & 0xFF)
 }
 
 /// Percorre as telas, salva uma imagem de cada uma em `TAC75_CAPTURA` e sai.
@@ -760,7 +1413,7 @@ impl Render for Studio {
 pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp) {
     let dir = std::path::PathBuf::from(std::env::var("TAC75_CAPTURA").unwrap_or_else(|_| "capturas".into()));
     std::fs::create_dir_all(&dir).expect("pasta das capturas");
-    let scenes: [(&str, fn(&mut Studio)); 9] = [
+    let scenes: [(&str, fn(&mut Studio)); 20] = [
         ("01-rapidas", |s| s.page = Page::Quick),
         ("01b-rapidas-selecao", |s| {
             s.selected = [true; COUNT];
@@ -780,13 +1433,85 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
             s.page = Page::Switches;
         }),
         ("04b-calibracao", |s| {
-            let mut done = Box::new([false; COUNT]);
-            done[..40].fill(true);
+            let mut done = Box::new([0; COUNT]);
+            done[..40].fill(1);
             s.calibration = Calibration::Bottom(done);
         }),
-        ("05-calibrada", |s| s.calibration = Calibration::Done),
+        ("05-calibrada", |s| s.calibration = Calibration::Done(83)),
+        ("07-perfis", |s| s.go(Page::Profiles)),
+        ("08-remapear", |s| {
+            s.go(Page::Remap);
+            let caps = KEYS.iter().position(|k| k.label == "Caps").unwrap();
+            s.remapping = Some(caps);
+            s.remap(caps, Binding([0, 0, 224, 0]));
+        }),
+        ("08b-remapear-fn", |s| s.layer = Layer::Fn),
+        ("09-proprio-switch", |s| {
+            let keys = [KeySettings { bottom_deadzone: 150, ..Default::default() }; COUNT];
+            let snapshot = Snapshot::example_own(Settings { keys, ..Default::default() });
+            s.on_event(Event::Connected(Box::new(snapshot)));
+            s.selected = [false; COUNT];
+            s.page = Page::Switches;
+        }),
+        ("10-proprio-calibrando", |s| {
+            s.on_event(Event::Calibration(Stage::Bottom));
+            s.on_event(Event::Presses(Box::new(std::array::from_fn(|i| (i < 50) as u8))));
+        }),
+        ("11-proprio-atuacao", |s| {
+            s.on_event(Event::Calibration(Stage::Cancelled));
+            s.page = Page::Actuation;
+            s.selected[48] = true;
+            s.on_event(Event::Depth(48, 4000));
+        }),
+        ("12-proprio-geral", |s| s.page = Page::General),
+        ("13-firmware", |s| {
+            s.on_event(Event::Connected(Box::new(Snapshot::example(Settings::default()))));
+            s.writer = Some(Writer::channel().0);
+            s.page = Page::Firmware;
+        }),
+        ("14-firmware-aviso", |s| s.update = Update::Confirm(device::update::Image::own())),
+        ("15-firmware-gravando", |s| s.on_event(Event::Updating(Step::Sending, 0.45))),
+        ("16-firmware-pronto", |s| s.on_event(Event::Updated(device::update::Target::Own, Ok(())))),
         ("06-planejada", |s| s.go(Page::Rgb)),
     ];
+    // Com `TAC75_TECLADO=1`, mostra os valores do teclado conectado.
+    let keyboard: [(&str, fn(&mut Studio)); 8] = [
+        ("k1-rapidas", |s| s.page = Page::Quick),
+        ("k2-atuacao", |s| {
+            s.page = Page::Actuation;
+            let d = KEYS.iter().position(|k| k.label == "D").unwrap();
+            s.selected[d] = true;
+            s.on_event(Event::Depth(d, 3300));
+        }),
+        ("k3-rapid", |s| s.page = Page::Rapid),
+        ("k4-geral", |s| s.page = Page::General),
+        ("k5-perfis", |s| s.page = Page::Profiles),
+        ("k6-remapear-fn", |s| (s.page, s.layer) = (Page::Remap, Layer::Fn)),
+        ("k7-calibrar", |s| s.page = Page::Switches),
+        ("k8-calibrar-aviso", |s| s.calibration = Calibration::Confirm),
+    ];
+    // Com `TAC75_GRAVAR=1`, também muda a tecla Insert e desfaz.
+    let write: [(&str, fn(&mut Studio)); 5] = [
+        ("g1-gravando", |s| {
+            s.page = Page::Actuation;
+            s.selected = std::array::from_fn(|i| KEYS[i].label == "Ins");
+            s.change_selected(|k| k.actuation = 1200);
+        }),
+        ("espera", |_| std::thread::sleep(Duration::from_millis(2500))),
+        ("g2-gravado", |s| s.page = Page::General),
+        ("g3-desfazendo", |s| s.undo()),
+        ("espera", |_| std::thread::sleep(Duration::from_millis(2500))),
+    ];
+    let live = std::env::var_os("TAC75_TECLADO").is_some();
+    if live {
+        let _ = window.update(cx, |s, _, cx| s.connect(device::spawn(device::Usb::default()), cx));
+        cx.background_executor().timer(Duration::from_secs(2)).await;
+    }
+    let scenes: Vec<(&str, fn(&mut Studio))> = match (live, std::env::var_os("TAC75_GRAVAR")) {
+        (true, Some(_)) => write.to_vec(),
+        (true, None) => keyboard.to_vec(),
+        (false, _) => scenes.to_vec(),
+    };
     let pause = Duration::from_millis(400);
     cx.background_executor().timer(Duration::from_secs(1)).await;
     for (name, prepare) in scenes {
@@ -797,7 +1522,13 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
             })
             .expect("janela aberta");
         cx.background_executor().timer(pause).await;
-        let image = window.update(cx, |_, window, _| window.render_to_image()).expect("janela aberta");
+        let image = cx
+            .update_window(window.into(), |_, window, cx| {
+                // Com a janela encoberta, o sistema não pede quadros novos.
+                window.draw(cx).clear(cx);
+                window.render_to_image()
+            })
+            .expect("janela aberta");
         match image.map(|i| i.save(dir.join(format!("{name}.png")))) {
             Ok(Ok(())) => {}
             other => eprintln!("{name}: {other:?}"),

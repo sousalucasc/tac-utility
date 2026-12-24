@@ -9,7 +9,10 @@ edition = "2021"
 [workspace.dependencies]
 gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"] }
 gpui_platform = { version = "=0.3.0", default-features = false }
+device = { path = "crates/device" }
 model = { path = "crates/model" }
+proto-akko = { path = "crates/proto-akko" }
+proto-hmk = { path = "crates/proto-hmk" }
 
 [profile.dev.package."*"]
 opt-level = 1

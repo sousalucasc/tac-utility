@@ -49,6 +49,12 @@ Consequência a saber: a soltura no fundo acontece em **deadzone + sensibilidade
 
 Combinações impossíveis, como atuação dentro da deadzone, são recusadas pelo app e pelo firmware.
 
+**Folga no fundo** é esta mesma deadzone de baixo. Dentro dela o app mostra o curso inteiro (4,00 mm), e o Rapid Trigger usa o teto, sem salto na borda.
+
+## Switches
+
+Cada tecla usa a curva do seu tipo de switch. As 7 curvas da Akko vêm do firmware 5.02. A do Lekker Tikken ainda é estimada: a forma da curva 0, esticada para 4 mm.
+
 ## Calibração
 
 **Automática, ao ligar:** repouso medido com o teclado solto, como já é hoje.
@@ -59,7 +65,12 @@ Combinações impossíveis, como atuação dentro da deadzone, são recusadas pe
 3. Resultado: valor final por tecla, com aviso para as que fogem do padrão.
 4. Salvar só no fim. Cancelar mantém a anterior.
 
-O fundo aprendido sozinho não pode crescer sem limite por causa de um aperto muito forte. Ele só muda depois de se repetir.
+**O fundo nunca muda durante o uso.** A libhmk e o firmware da Akko empurram o fundo a cada aperto forte, e a tecla parada no fim do curso passa a marcar menos ([por quê](../tac75-specs/04-deadzone-e-calibracao.md)). No nosso, passar do fundo dá o curso inteiro, e só a calibração guiada muda o valor.
+
+Na calibração do fundo, por tecla:
+- Só contam leituras paradas. O pico da batida fica de fora.
+- São 3 apertos, e vale o mais raso dos completos: assim todos chegam ao fundo.
+- Aperto que não passa de 85% do mais fundo é recusado como incompleto.
 
 **Curva dos Lekker Tikken:** medir a leitura em 0, 1, 2, 3 e 4 mm em algumas teclas, com calibres de lâmina, e gerar a tabela. Até lá, a escala é estimada e o app mostra isso.
 
@@ -88,6 +99,8 @@ Uma verificação na compilação impede que o firmware passe de `0x080257FF`.
 ## Testes no PC (etapa 4)
 
 A lógica de cada tecla vira uma função separada, sem depender do chip, compilada também para Windows.
+
+O código está em `firmware/nucleo` (C), testado por `app/crates/nucleo`.
 
 - Casos da tabela de deadzones, em todas as velocidades.
 - **Suas medições como entrada:** os arquivos da tecla D são reproduzidos com deadzone de 0,30 mm. Nenhum aperto pode soltar dentro da zona.

@@ -1,0 +1,366 @@
+/*
+ * This program is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free Software
+ * Foundation, either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU General Public License along with
+ * this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+#include "matrix.h"
+
+// Roda em toda tecla, em toda varredura: velocidade vale mais que tamanho.
+#pragma GCC optimize("O2")
+
+#include "../../nucleo/tecla.c"
+#include "tusb.h"
+
+#include "../../nucleo/curvas.h"
+#include "eeconfig.h"
+#include "hardware/hardware.h"
+#include "lib/bitmap.h"
+
+__attribute__((always_inline)) static inline uint16_t
+matrix_analog_read(uint8_t key) {
+#if defined(MATRIX_INVERT_ADC_VALUES)
+  return ADC_MAX_VALUE - analog_read(key);
+#else
+  return analog_read(key);
+#endif
+}
+
+key_state_t key_matrix[NUM_KEYS];
+
+// Média móvel exponencial. Guarda a fração: arredondando a cada passo, como na
+// libhmk original, a leitura para até 15 unidades antes do valor ao subir.
+static inline uint16_t matrix_filter(uint8_t key) {
+  uint32_t *const filter = &key_matrix[key].filter;
+  *filter += matrix_analog_read(key) - (*filter >> MATRIX_EMA_ALPHA_EXPONENT);
+  return (uint16_t)(*filter >> MATRIX_EMA_ALPHA_EXPONENT);
+}
+
+// Fundo da calibração guiada ou, sem ela, o valor típico da placa.
+static uint16_t matrix_bottom_out_value(uint8_t key, uint16_t rest_value) {
+  const uint16_t measured = eeconfig->bottom_out_threshold[key];
+  return (uint16_t)M_MIN(
+      rest_value + (measured ? measured
+                             : eeconfig->calibration.initial_bottom_out_threshold),
+      ADC_MAX_VALUE);
+}
+
+// Bitmap for tracking which keys have Rapid Trigger disabled
+static bitmap_t rapid_trigger_disabled[] = MAKE_BITMAP(NUM_KEYS);
+
+void matrix_init(void) { matrix_recalibrate(false); }
+
+void matrix_recalibrate(bool reset_bottom_out_threshold) {
+  if (reset_bottom_out_threshold) {
+    uint16_t bottom_out_threshold[NUM_KEYS] = {0};
+    EECONFIG_WRITE(bottom_out_threshold, bottom_out_threshold);
+  }
+
+  for (uint32_t i = 0; i < NUM_KEYS; i++) {
+    key_matrix[i].adc_filtered = eeconfig->calibration.initial_rest_value;
+    key_matrix[i].filter = (uint32_t)eeconfig->calibration.initial_rest_value
+                           << MATRIX_EMA_ALPHA_EXPONENT;
+    key_matrix[i].adc_rest_value = eeconfig->calibration.initial_rest_value;
+    key_matrix[i].adc_bottom_out_value =
+        matrix_bottom_out_value((uint8_t)i, eeconfig->calibration.initial_rest_value);
+    key_matrix[i].depth = 0;
+    key_matrix[i].distance = 0;
+    key_matrix[i].moving = false;
+    key_matrix[i].trigger = (trigger_state_t){0};
+    key_matrix[i].is_pressed = false;
+  }
+
+  // We only calibrate the rest value. The bottom-out value will be updated
+  // during the scan process.
+  const uint32_t calibration_start = timer_read();
+  while (timer_elapsed(calibration_start) < MATRIX_CALIBRATION_DURATION) {
+    // Run the analog task to possibly update the ADC values
+    analog_task();
+
+    for (uint32_t i = 0; i < NUM_KEYS; i++) {
+      const uint16_t new_adc_filtered = matrix_filter((uint8_t)i);
+
+      key_matrix[i].adc_filtered = new_adc_filtered;
+
+      if (new_adc_filtered + MATRIX_CALIBRATION_EPSILON <=
+          key_matrix[i].adc_rest_value)
+        // Only update the rest value if the new value is smaller and the
+        // difference is at least the calibration epsilon
+        key_matrix[i].adc_rest_value = new_adc_filtered;
+
+      // Update the bottom-out value to be the minimum bottom-out value based on
+      // the updated rest value
+      key_matrix[i].adc_bottom_out_value =
+          matrix_bottom_out_value((uint8_t)i, key_matrix[i].adc_rest_value);
+    }
+  }
+}
+
+//--------------------------------------------------------------------+
+// Repouso
+//--------------------------------------------------------------------+
+
+// A leitura sobe umas 30 unidades depois que o USB liga, e varia devagar com a
+// temperatura. O repouso medido na partida acompanha essa mudança.
+
+// Fase inicial: até este tempo depois do USB, ou da partida sem USB, em ms
+#define REST_START_AFTER_USB 2000
+#define REST_START_LIMIT 4000
+// Nela, só um aperto de verdade é enviado
+#define REST_START_PRESS 150
+// Maior diferença tratada como mudança do repouso, e não como aperto
+#define REST_DRIFT_MAX 60
+// Diferença de leitura que ainda conta como parada
+#define REST_NOISE 6
+// Portão de ruído. Medido no teclado: a tecla solta chega a 20 unidades acima do
+// repouso, mais ainda ao lado de uma apertada, e no começo da curva 5 unidades já
+// são 0,1 mm. A tecla só sai do zero acima de ON, e só volta abaixo de OFF.
+#define NOISE_GATE_ON 24
+#define NOISE_GATE_OFF 8
+// Menor mudança mostrada ao app, em micrômetros
+#define SHOWN_STEP 40
+// Tempo parada antes de o repouso subir, e tempo por unidade, em ms. Subir
+// devagar impede que um dedo apoiado vire repouso.
+#define REST_START_QUIET 50
+#define REST_START_STEP 1
+#define REST_QUIET 500
+#define REST_STEP 2000
+
+static bool rest_starting = true;
+static uint32_t rest_tick;
+static uint32_t rest_usb_tick;
+static struct {
+  uint16_t reference;
+  uint16_t quiet;
+  uint16_t step;
+} rest_track[NUM_KEYS];
+
+static void matrix_set_rest(uint8_t key, uint16_t rest) {
+  key_matrix[key].adc_rest_value = rest;
+  key_matrix[key].adc_bottom_out_value = matrix_bottom_out_value(key, rest);
+}
+
+// Chamada uma vez por milissegundo.
+static void matrix_track_rest(void) {
+  if (rest_starting) {
+    if (!rest_usb_tick && tud_mounted())
+      rest_usb_tick = timer_read() | 1;
+    rest_starting = rest_usb_tick
+                        ? timer_elapsed(rest_usb_tick) < REST_START_AFTER_USB
+                        : timer_read() < REST_START_LIMIT;
+  }
+  const uint16_t quiet = rest_starting ? REST_START_QUIET : REST_QUIET;
+  const uint16_t step = rest_starting ? REST_START_STEP : REST_STEP;
+
+  for (uint32_t i = 0; i < NUM_KEYS; i++) {
+    const uint16_t reading = key_matrix[i].adc_filtered;
+    const uint16_t rest = key_matrix[i].adc_rest_value;
+
+    if (reading + REST_NOISE < rest) {
+      // Nada solta mais que solta: a tecla estava apertada na partida.
+      matrix_set_rest((uint8_t)i, reading);
+      continue;
+    }
+    if (reading > rest_track[i].reference + REST_NOISE ||
+        reading + REST_NOISE < rest_track[i].reference) {
+      rest_track[i].reference = reading;
+      rest_track[i].quiet = 0;
+    } else if (rest_track[i].quiet < quiet) {
+      rest_track[i].quiet++;
+    }
+    // Fora da fase inicial, uma tecla acionada nunca muda o repouso.
+    if (reading > rest && reading - rest <= REST_DRIFT_MAX &&
+        rest_track[i].quiet >= quiet &&
+        (rest_starting || !key_matrix[i].is_pressed)) {
+      if (++rest_track[i].step >= step) {
+        rest_track[i].step = 0;
+        matrix_set_rest((uint8_t)i, (uint16_t)(rest + 1));
+      }
+    } else {
+      rest_track[i].step = 0;
+    }
+  }
+}
+
+// Diferença de leitura que ainda conta como tecla parada
+#define CALIBRATION_NOISE 8
+// Tempo parada para o aperto valer, em ms
+#define CALIBRATION_HOLD 40
+// Sem apertos por este tempo, a calibração é cancelada e o teclado volta
+#define CALIBRATION_TIMEOUT 120000
+
+static bottom_calibration_t bottoms[NUM_KEYS];
+static bool calibrating;
+static uint32_t calibration_tick;
+static uint32_t calibration_activity;
+
+void matrix_calibration_start(void) {
+  for (uint32_t i = 0; i < NUM_KEYS; i++)
+    // Um aperto que não passa de 3/4 do fundo atual não foi até o fim.
+    bottom_start(&bottoms[i], key_matrix[i].adc_rest_value,
+                 (uint16_t)((key_matrix[i].adc_bottom_out_value -
+                             key_matrix[i].adc_rest_value) *
+                            3 / 4),
+                 CALIBRATION_NOISE, CALIBRATION_HOLD);
+  calibration_tick = calibration_activity = timer_read();
+  calibrating = true;
+}
+
+bool matrix_is_calibrating(void) { return calibrating; }
+
+uint8_t matrix_calibration_presses(uint8_t key) {
+  return (uint8_t)M_MIN(bottoms[key].presses, 15);
+}
+
+void matrix_calibration_cancel(void) { calibrating = false; }
+
+bool matrix_calibration_finish(void) {
+  uint16_t bottom_out_threshold[NUM_KEYS];
+
+  calibrating = false;
+  for (uint32_t i = 0; i < NUM_KEYS; i++) {
+    const uint16_t bottom = bottom_result(&bottoms[i]);
+    bottom_out_threshold[i] =
+        bottom ? (uint16_t)(bottom - bottoms[i].rest) : eeconfig->bottom_out_threshold[i];
+  }
+  const bool success = EECONFIG_WRITE(bottom_out_threshold, bottom_out_threshold);
+  for (uint32_t i = 0; i < NUM_KEYS; i++)
+    key_matrix[i].adc_bottom_out_value =
+        matrix_bottom_out_value((uint8_t)i, key_matrix[i].adc_rest_value);
+  return success;
+}
+
+// Uma leitura por milissegundo, para o tempo não depender da varredura.
+static void matrix_calibration_task(void) {
+  if (timer_elapsed(calibration_activity) >= CALIBRATION_TIMEOUT) {
+    matrix_calibration_cancel();
+    return;
+  }
+  if (timer_read() == calibration_tick)
+    return;
+  calibration_tick = timer_read();
+  for (uint32_t i = 0; i < NUM_KEYS; i++) {
+    if (bottom_feed(&bottoms[i], key_matrix[i].adc_filtered))
+      calibration_activity = calibration_tick;
+  }
+}
+
+static const curve_t *matrix_curve(const actuation_t *actuation) {
+  return &curves[actuation->switch_type < CURVE_COUNT ? actuation->switch_type : 0];
+}
+
+// A configuração salva tem o mesmo formato que o núcleo usa, então a varredura
+// lê direto dela, sem copiar.
+_Static_assert(offsetof(actuation_t, release) == offsetof(trigger_config_t, release) &&
+                   offsetof(actuation_t, rapid_trigger) ==
+                       offsetof(trigger_config_t, rapid_trigger) &&
+                   offsetof(actuation_t, continuous) ==
+                       offsetof(trigger_config_t, continuous) &&
+                   sizeof(bool) == 1,
+               "actuation_t e trigger_config_t precisam começar iguais");
+_Static_assert(offsetof(eeconfig_t, profiles) % 2 == 0 &&
+                   offsetof(eeconfig_profile_t, actuation_map) % 2 == 0 &&
+                   sizeof(eeconfig_profile_t) % 2 == 0 && sizeof(actuation_t) % 2 == 0,
+               "actuation_map precisa ficar em endereço par");
+
+static const trigger_config_t *matrix_config(const actuation_t *actuation) {
+  return (const trigger_config_t *)(const void *)actuation;
+}
+
+bool matrix_actuation_valid(const actuation_t *actuation) {
+  // Os bytes são conferidos antes de serem lidos como `bool`.
+  if (actuation->switch_type >= CURVE_COUNT || actuation->rapid_trigger > 1 ||
+      actuation->continuous > 1)
+    return false;
+  // Cópia: no pacote do USB, o endereço pode ser ímpar.
+  trigger_config_t config;
+  memcpy(&config, actuation, sizeof(config));
+  return key_config_valid(&config, matrix_curve(actuation)->um[CURVE_POINTS - 1]);
+}
+
+// Posição sem tecla: o pino solto lê perto do máximo
+#define EMPTY_REST 3000
+// Teclas soltas necessárias para confiar na média, e maior correção
+#define COMMON_MIN_KEYS 20
+#define COMMON_MAX 60
+
+// Quanto todas as teclas soltas subiram ou desceram juntas. É ruído da
+// alimentação dos sensores: medido no teclado, 20 unidades em todas ao mesmo
+// tempo, o bastante para acionar uma tecla sensível.
+static int32_t matrix_common_noise(void) {
+  int32_t sum = 0;
+  int32_t count = 0;
+  for (uint32_t i = 0; i < NUM_KEYS; i++) {
+    const key_state_t *key = &key_matrix[i];
+    if (!key->moving && key->adc_rest_value < EMPTY_REST) {
+      sum += (int32_t)key->adc_filtered - key->adc_rest_value;
+      count++;
+    }
+  }
+  if (count < COMMON_MIN_KEYS)
+    return 0;
+  return M_MAX(-COMMON_MAX, M_MIN(sum / count, COMMON_MAX));
+}
+
+void matrix_scan(void) {
+  const actuation_t *actuation_map = CURRENT_PROFILE.actuation_map;
+  for (uint32_t i = 0; i < NUM_KEYS; i++)
+    key_matrix[i].adc_filtered = matrix_filter((uint8_t)i);
+  const int32_t common = matrix_common_noise();
+
+  for (uint32_t i = 0; i < NUM_KEYS; i++) {
+    key_state_t *key = &key_matrix[i];
+    const uint16_t reading = (uint16_t)M_MAX(0, (int32_t)key->adc_filtered - common);
+
+    const actuation_t *actuation = &actuation_map[i];
+    const curve_t *curve = matrix_curve(actuation);
+    const uint16_t travel = curve->um[CURVE_POINTS - 1];
+    const uint16_t rest = key->adc_rest_value;
+    if (reading > rest + NOISE_GATE_ON)
+      key->moving = true;
+    else if (reading <= rest + NOISE_GATE_OFF)
+      key->moving = false;
+    const uint16_t depth =
+        key->moving ? key_depth(curve,
+                                (key_calibration_t){rest, key->adc_bottom_out_value},
+                                reading)
+                    : 0;
+    const trigger_config_t *config = matrix_config(actuation);
+    trigger_config_t fixed;
+    if (bitmap_get(rapid_trigger_disabled, (uint8_t)i)) {
+      fixed = *config;
+      fixed.rapid_trigger = false;
+      config = &fixed;
+    }
+
+    // O valor mostrado só muda quando a tecla anda mais que o ruído. O acionamento
+    // usa a leitura completa.
+    const uint16_t shown = key_shown(config, depth, travel);
+    const uint16_t change = (uint16_t)(shown > key->depth ? shown - key->depth : key->depth - shown);
+    if (change >= SHOWN_STEP || shown == 0 || shown == travel)
+      key->depth = shown;
+    key->distance = (uint8_t)((uint32_t)shown * 255 / travel);
+    key->is_pressed = key_update(&key->trigger, config, depth, travel) && !calibrating &&
+                      (!rest_starting ||
+                       key->adc_filtered > key->adc_rest_value + REST_START_PRESS);
+  }
+  if (calibrating) {
+    matrix_calibration_task();
+  } else if (timer_read() != rest_tick) {
+    rest_tick = timer_read();
+    matrix_track_rest();
+  }
+}
+
+void matrix_disable_rapid_trigger(uint8_t key, bool disable) {
+  bitmap_set(rapid_trigger_disabled, key, disable);
+}

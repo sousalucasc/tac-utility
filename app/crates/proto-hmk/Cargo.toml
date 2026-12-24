@@ -1,0 +1,8 @@
+[package]
+name = "proto-hmk"
+description = "Protocolo do firmware próprio, em firmware/libhmk"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+model.workspace = true
