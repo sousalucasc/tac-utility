@@ -113,3 +113,12 @@ void analog_task(void);
  * @return Raw ADC value
  */
 uint16_t analog_read(uint8_t key);
+
+/**
+ * @brief Conta as leituras da linha da tecla
+ *
+ * @param key Key index
+ *
+ * @return Muda a cada leitura nova
+ */
+uint8_t analog_sequence(uint8_t key);

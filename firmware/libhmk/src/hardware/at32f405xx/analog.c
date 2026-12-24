@@ -99,6 +99,8 @@ __attribute__((aligned(8))) static volatile uint16_t
     adc_buffer[ADC_NUM_MUX_INPUTS + ADC_NUM_RAW_INPUTS];
 // ADC values for each key
 static volatile uint16_t adc_values[NUM_KEYS];
+// Leituras de cada linha. As posições seguem a matriz, linha por linha.
+static volatile uint8_t adc_sequence[1 << ADC_NUM_MUX_SELECT_PINS];
 
 void analog_init(void) {
   // Enable peripheral clocks
@@ -235,6 +237,8 @@ void analog_task(void) {}
 
 uint16_t analog_read(uint8_t key) { return adc_values[key]; }
 
+uint8_t analog_sequence(uint8_t key) { return adc_sequence[key / ADC_NUM_MUX_INPUTS]; }
+
 //--------------------------------------------------------------------+
 // Interrupt Handlers
 //--------------------------------------------------------------------+
@@ -254,6 +258,7 @@ void DMA1_Channel1_IRQHandler(void) {
       if (key)
         adc_values[key - 1] = adc_buffer[i];
     }
+    adc_sequence[current_mux_channel]++;
 #endif
 
 #if ADC_NUM_RAW_INPUTS > 0

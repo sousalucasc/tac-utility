@@ -291,6 +291,7 @@ fn grava_no_perfil_ativo_e_sobrevive_ao_desligar() {
     for (i, k) in target.keys.iter_mut().enumerate() {
         k.actuation = 300 + 10 * i as u16;
         k.set_rapid_trigger(i % 2 == 0);
+        k.direct = i % 4 == 0;
         (k.press, k.release, k.split) = (100, 150 + i as u16, true);
         k.continuous = i % 3 == 0;
         k.set_switch((i % model::SWITCHES.len()) as u8, 50 * (i as u16 % 4));

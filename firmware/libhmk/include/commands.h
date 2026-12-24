@@ -49,6 +49,7 @@ typedef enum {
   COMMAND_CALIBRATION_CANCEL,
   COMMAND_DEPTHS,
   COMMAND_SET_PROFILE,
+  COMMAND_RAW_READINGS,
 
   COMMAND_GET_KEYMAP = 128,
   COMMAND_SET_KEYMAP,
@@ -213,6 +214,8 @@ typedef struct __attribute__((packed)) {
     uint8_t presses[(NUM_KEYS + 1) / 2];
     // For `COMMAND_DEPTHS`: profundidade em micrômetros
     uint16_t depths[31];
+    // For `COMMAND_RAW_READINGS`: sensores sem nenhum filtro, para diagnóstico
+    uint16_t raw_readings[31];
 
     // For `COMMAND_GET_KEYMAP`
     uint8_t keymap[63];

@@ -38,8 +38,9 @@ pub fn card_title(title: &'static str, help: Option<&'static str>, action: Optio
             div()
                 .flex()
                 .items_center()
+                .min_w_0()
                 .gap(px(8.))
-                .child(heading(title, 20.).line_height(px(24.)))
+                .child(heading(title, 20.).line_height(px(24.)).min_w_0())
                 .children(help.map(|text| help_icon(title, text))),
         )
         .children(action)
@@ -74,10 +75,14 @@ pub fn button(id: impl Into<ElementId>, caption: &'static str, tone: Tone, enabl
                 .bg(t::accent())
                 .text_color(t::on_accent())
                 .cursor_pointer()
+                .active(|s| s.opacity(0.75))
                 .hover(|s| s.bg(t::accent().opacity(0.88))),
-            (true, Tone::Secondary) => {
-                el.bg(t::overlay()).text_color(t::text_strong()).cursor_pointer().hover(|s| s.bg(t::overlay_strong()))
-            }
+            (true, Tone::Secondary) => el
+                .bg(t::overlay())
+                .text_color(t::text_strong())
+                .cursor_pointer()
+                .active(|s| s.opacity(0.75))
+                .hover(|s| s.bg(t::overlay_strong())),
         })
         .child(caption)
 }
@@ -91,29 +96,38 @@ pub fn icon_button(id: &'static str, icon: Icon, enabled: bool) -> Stateful<Div>
         .size(px(40.))
         .rounded(px(6.))
         .text_color(if enabled { t::text() } else { t::text_muted().opacity(0.5) })
-        .when(enabled, |el| el.cursor_pointer().hover(|s| s.bg(t::overlay())))
+        .when(enabled, |el| el.cursor_pointer().hover(|s| s.bg(t::overlay())).active(|s| s.opacity(0.7)))
         .child(icon.view(20.).text_color(if enabled { t::text() } else { t::text_muted().opacity(0.5) }))
 }
 
-/// `faded` apaga o controle. Um valor só de leitura fica desativado e legível.
-pub fn toggle(id: &'static str, on: bool, enabled: bool, faded: bool) -> Stateful<Div> {
-    let knob = div().size(px(18.)).rounded_full().bg(t::sunken());
-    let (icon, color) = if on { (Icon::Check, t::on_accent()) } else { (Icon::Close, t::sunken()) };
-    let mark = div().flex().size(px(18.)).items_center().justify_center().child(icon.view(14.).text_color(color));
+/// `slide` vai de 0, desligado, a 1, ligado. `faded` apaga o controle. Um valor só
+/// de leitura fica desativado e legível.
+pub fn toggle(id: &'static str, slide: f32, enabled: bool, faded: bool) -> Stateful<Div> {
+    const TRAVEL: f32 = 24.;
+    let mark = |icon: Icon, color, shown: f32| {
+        div()
+            .absolute()
+            .top(px(3.))
+            .flex()
+            .size(px(18.))
+            .items_center()
+            .justify_center()
+            .opacity(shown)
+            .child(icon.view(14.).text_color(color))
+    };
     div()
         .id(id)
-        .flex()
+        .relative()
         .flex_none()
-        .items_center()
-        .justify_between()
         .w(px(48.))
         .h(px(24.))
-        .px(px(3.))
         .rounded_full()
-        .bg(if on { t::accent() } else { t::text_muted() })
+        .bg(t::mix(t::text_muted(), t::accent(), slide))
         .when(faded, |el| el.opacity(0.4))
-        .when(enabled, |el| el.cursor_pointer())
-        .map(|el| if on { el.child(mark).child(knob) } else { el.child(knob).child(mark) })
+        .when(enabled, |el| el.cursor_pointer().active(|s| s.opacity(0.8)))
+        .child(mark(Icon::Check, t::on_accent(), slide).left(px(3.)))
+        .child(mark(Icon::Close, t::sunken(), 1. - slide).right(px(3.)))
+        .child(div().absolute().top(px(3.)).left(px(3. + TRAVEL * slide)).size(px(18.)).rounded_full().bg(t::sunken()))
 }
 
 /// Aviso com ícone, dentro de um cartão.

@@ -770,6 +770,138 @@ fn instalar_pede_confirmacao_e_trava_o_resto(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn direct_trigger_liga_no_teclado_e_volta_ao_minimo(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    cx.simulate_resize(size(px(1440.), px(1200.)));
+    let d = index("D");
+    click(cx, key("D"));
+    studio.update(cx, |s, _| s.set_experimental(true));
+    // `go` também redesenha a tela.
+    let press = |cx: &mut VisualTestContext| {
+        go(&studio, cx, Page::Rapid);
+        let button = cx.debug_bounds("direct").expect("interruptor").center();
+        click(cx, button);
+    };
+    press(cx);
+    assert!(commands.try_recv().is_err(), "sem o Rapid Trigger, não liga");
+    studio.update(cx, |s, _| s.change_selected(|k| k.set_rapid_trigger(true)));
+    assert!(!applied(&commands).1[d].is_direct());
+    press(cx);
+    assert!(applied(&commands).1[d].is_direct());
+    studio.update(cx, |s, _| {
+        s.change_selected(|k| (k.press, k.release) = (10, 10));
+    });
+    assert_eq!(applied(&commands).1[d].press, 50);
+    press(cx);
+    let k = applied(&commands).1[d];
+    assert_eq!((k.is_direct(), k.press), (false, 100));
+
+    let mut old = own();
+    old.version = 0x0105;
+    studio.update(cx, |s, _| {
+        s.on_event(Event::Disconnected(Problem::Link(LinkError::Lost)));
+        s.on_event(Event::Connected(old));
+        s.change_selected(|k| k.set_rapid_trigger(true));
+    });
+    applied(&commands);
+    press(cx);
+    assert!(commands.try_recv().is_err(), "a 1.05 não conhece");
+}
+
+#[gpui::test]
+fn direct_trigger_so_aparece_com_a_opcao_experimental(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    let dir = std::env::temp_dir().join(format!("tac75-experimental-{}", std::process::id()));
+    let file = dir.join("direct.txt");
+    let d = index("D");
+    studio.update(cx, |s, _| {
+        s.load_experimental(file.clone());
+        s.selected[d] = true;
+        s.change_selected(|k| k.set_rapid_trigger(true));
+    });
+    applied(&commands);
+    go(&studio, cx, Page::Rapid);
+    assert!(cx.debug_bounds("direct").is_none(), "desligada por padrão");
+
+    let flip = |cx: &mut VisualTestContext| {
+        go(&studio, cx, Page::General);
+        let button = cx.debug_bounds("experimental").expect("opção").center();
+        click(cx, button);
+    };
+    flip(cx);
+    assert!(commands.try_recv().is_err(), "a opção não mexe no teclado");
+    go(&studio, cx, Page::Rapid);
+    let button = cx.debug_bounds("direct").expect("interruptor").center();
+    click(cx, button);
+    assert!(applied(&commands).1[d].is_direct());
+    studio.update(cx, |s, _| {
+        s.load_experimental(file.clone());
+        assert!(s.is_experimental(), "fica guardada");
+    });
+
+    // Desligar não pode deixar uma tecla usando o que sumiu da tela.
+    flip(cx);
+    assert!(!applied(&commands).1[d].direct);
+    go(&studio, cx, Page::Rapid);
+    assert!(cx.debug_bounds("direct").is_none());
+    studio.update(cx, |s, _| {
+        s.load_experimental(file);
+        assert!(!s.is_experimental());
+        // Um perfil que já usa mostra o interruptor assim mesmo.
+        s.profile.settings.keys[d].direct = true;
+        assert!(s.shows_direct());
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Se algo nunca parasse, o app redesenharia para sempre, até durante o jogo.
+#[gpui::test]
+fn todo_movimento_termina_e_nada_muda_de_lugar(cx: &mut TestAppContext) {
+    let (studio, _commands, cx) = connected_own(cx);
+    studio.update(cx, |s, _| s.motion = crate::motion::Motion::moving());
+    let settle = |cx: &mut VisualTestContext| {
+        let start = std::time::Instant::now();
+        loop {
+            studio.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            if !studio.read_with(cx, |s, _| s.motion.is_unsettled()) {
+                return start.elapsed();
+            }
+            assert!(start.elapsed() < Duration::from_secs(2), "não terminou");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    settle(cx);
+    let mut moved = 0;
+    for page in [Page::Rapid, Page::General, Page::Switches, Page::Remap, Page::Profiles, Page::Quick] {
+        studio.update(cx, |s, _| s.go(page));
+        moved += (settle(cx) > Duration::from_millis(100)) as u32;
+        studio.update(cx, |s, _| {
+            s.selected = std::array::from_fn(|i| i % 2 == page as usize % 2);
+            s.change_selected(|k| (k.continuous, k.press) = (!k.continuous, 300));
+            s.brand_menu = page == Page::Switches;
+        });
+        settle(cx);
+        studio.update(cx, |s, _| s.on_event(Event::Depth(index("D"), 100 * page as u16)));
+        settle(cx);
+    }
+    assert_eq!(moved, 6, "trocar de tela tem animação");
+}
+
+#[gpui::test]
+fn continuo_liga_direto_nas_configuracoes_rapidas(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    let d = index("D");
+    click(cx, key("D"));
+    studio.update(cx, |s, _| s.change_selected(|k| k.set_rapid_trigger(true)));
+    applied(&commands);
+    go(&studio, cx, Page::Quick);
+    let button = cx.debug_bounds("continuo").expect("interruptor").center();
+    click(cx, button);
+    assert!(applied(&commands).1[d].continuous);
+}
+
 /// `lang::check` acusa qualquer texto em português que chegue a estas telas.
 #[gpui::test]
 fn todas_as_telas_tem_ingles(cx: &mut TestAppContext) {
@@ -812,6 +944,7 @@ fn todas_as_telas_tem_ingles(cx: &mut TestAppContext) {
                     s.remapping = (chosen > 0).then_some(index("Espaço"));
                     s.layer = if chosen == 1 { Layer::Fn } else { Layer::Main };
                     s.brand_menu = chosen == 1;
+                    s.set_experimental(chosen != 1);
                     s.change_selected(|k| (k.rapid_trigger, k.split) = (true, chosen == 1));
                 });
                 go(&studio, cx, page);

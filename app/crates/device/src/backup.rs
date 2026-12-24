@@ -25,8 +25,36 @@ pub struct Backup {
 
 /// Pasta do app em Documentos.
 pub fn app_dir() -> PathBuf {
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
-    home.join("Documents").join("TAC75 Config")
+    dir_in(&documents())
+}
+
+/// Leva a pasta de quando o app se chamava TAC75 Config. Se não der, o app
+/// continua usando a antiga.
+pub fn move_old_dir() {
+    move_dir_in(&documents());
+}
+
+fn documents() -> PathBuf {
+    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Documents")
+}
+
+const DIR: &str = "TEC";
+const OLD_DIR: &str = "TAC75 Config";
+
+pub(crate) fn dir_in(documents: &Path) -> PathBuf {
+    let (new, old) = (documents.join(DIR), documents.join(OLD_DIR));
+    if !new.exists() && old.is_dir() {
+        old
+    } else {
+        new
+    }
+}
+
+pub(crate) fn move_dir_in(documents: &Path) {
+    let (new, old) = (documents.join(DIR), documents.join(OLD_DIR));
+    if !new.exists() && old.is_dir() {
+        let _ = fs::rename(old, new);
+    }
 }
 
 pub fn default_dir() -> PathBuf {
@@ -73,7 +101,8 @@ fn create(dir: &Path, name: &str, note: &str, settings: &Settings, own: bool) ->
     // O firmware da Akko não sabe o switch: quem importa usa o que já tiver.
     let mut text = format!("# TAC75 HE, {note}\n{}\n", if own { HEADER } else { AKKO_HEADER });
     for (key, k) in KEYS.iter().zip(&settings.keys) {
-        let rt = k.rapid_trigger as u8;
+        // 2 é o Direct Trigger.
+        let rt = k.rapid_trigger as u8 + k.is_direct() as u8;
         let release = if k.split { k.release } else { k.press };
         text += &format!(
             "{},{},{rt},{},{release},{},{}",
@@ -142,7 +171,8 @@ pub fn load(path: &Path, current: Option<&Settings>) -> Option<Backup> {
         };
         let read = KeySettings {
             actuation,
-            rapid_trigger: rt == 1,
+            rapid_trigger: rt > 0,
+            direct: rt == 2,
             split: press != release,
             press,
             release,

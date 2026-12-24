@@ -1,11 +1,13 @@
 """Testes do binário final no TAC75 virtual. Um teste por argumento, ou todos."""
 
 import csv
+import math
 import struct
 import sys
 import time
 import zlib
 from pathlib import Path
+from random import Random
 
 from emulador import (
     APP,
@@ -583,6 +585,117 @@ def test_repouso_desce_sozinho():
     assert not board.keys_sent
 
 
+def direct(board, names, sensitivity=100):
+    """Liga o Direct Trigger, com atuação no mínimo, no ritmo do teclado real."""
+    for name in names:
+        config = struct.pack("<5H4B", 100, 0, 150, sensitivity, sensitivity, 2, 1, 0, 0)
+        assert board.command(131, 0, KEYS[name], 1, *config)[0] == 131
+        assert bytes(board.command(130, 0, KEYS[name])[1:15]) == config
+    late(board)
+    board.rasters = 5
+    board.ticks(60, instructions=150_000)
+
+
+REAL = {"instructions": 150_000}
+
+
+def sensor_noise(seed, size):
+    """Ruído de cada leitura, mais ou menos normal, com desvio `size`."""
+    random = Random(seed)
+    return lambda: round(random.gauss(0, size))
+
+
+def test_direct_solta_antes():
+    """A mesma levantada de dedo, no Rapid Trigger e no Direct Trigger."""
+    board = ready(boot(new_flash()))
+    direct(board, "M")
+    rapid = struct.pack("<5H4B", 100, 0, 150, 100, 100, 1, 1, 0, 0)
+    assert board.command(131, 0, KEYS["N"], 1, *rapid)[0] == 131
+    both = [KEYS["M"], KEYS["N"]]
+    for r in range(0, 400, 25):
+        for key in both:
+            board.adc[key] = REST + r
+        board.ticks(1, **REAL)
+    board.ticks(40, **REAL)
+    assert [key_state(board, key)[4] for key in both] == [1, 1]
+    released = {}
+    for ms in range(40):
+        for key in both:
+            # Começa devagar e acelera, como nas gravações.
+            board.adc[key] = REST + max(0, round(375 - ms * ms * 0.8))
+        board.ticks(1, **REAL)
+        for key in both:
+            if not key_state(board, key)[4]:
+                released.setdefault(key, ms)
+    assert released[both[0]] < released[both[1]], released
+
+
+def test_direct_parado_nao_solta():
+    """Ruído em cada leitura e em todas juntas, em várias profundidades."""
+    board = ready(boot(new_flash()))
+    direct(board, "M", sensitivity=50)
+    m = KEYS["M"]
+    board.jitter = sensor_noise(1, 2.5)
+    board.ticks(300, **REAL)
+    for depth in (150, 300, 500, 640):
+        board.keys_sent.clear()
+        move(board, m, REST + depth, 8)
+        for i in range(250):
+            shared = 30 if i % 47 < 9 else 0
+            for key in KEYS.values():
+                board.adc[key] = REST + shared + (depth if key == m else 0)
+            board.tick(**REAL)
+        assert [on for on, _ in board.keys_sent] == [True], (depth, board.keys_sent)
+        for key in KEYS.values():
+            board.adc[key] = REST
+        board.ticks(30, **REAL)
+
+
+def test_direct_solta_nao_dispara():
+    """Solta, com ruído, balanço e a vizinha batendo no fundo."""
+    board = ready(boot(new_flash()))
+    direct(board, "BNM", sensitivity=50)
+    board.jitter = sensor_noise(2, 2.5)
+    board.ticks(300, **REAL)
+    n = KEYS["N"]
+    board.keys_sent.clear()
+    for i in range(700):
+        pressed = i % 70 < 35
+        for key in KEYS.values():
+            board.adc[key] = REST + (25 if i % 97 < 12 else 0)
+        board.adc[n] += 600 if pressed else 0
+        for other in (n - 1, n + 1):
+            board.adc[other] += -10 if pressed else 6
+        board.tick(**REAL)
+    codes = {code for _, code in board.keys_sent}
+    assert len(codes) == 1 and len(board.keys_sent) == 20, board.keys_sent[:8]
+
+
+def test_direct_golpe_curto():
+    """Vai e volta de 0,1 mm no meio do curso: cada um conta uma vez."""
+    board = ready(boot(new_flash()))
+    direct(board, "M", sensitivity=50)
+    m = KEYS["M"]
+    board.jitter = sensor_noise(3, 2.5)
+    board.ticks(300, **REAL)
+    move(board, m, REST + 330, 10)
+    board.ticks(40, **REAL)
+    board.keys_sent.clear()
+    for i in range(1000):
+        board.adc[m] = REST + 330 - round(10 * (1 - math.cos(2 * math.pi * i / 100)))
+        board.tick(**REAL)
+    assert [on for on, _ in board.keys_sent] == [False, True] * 10, board.keys_sent
+
+
+def test_leituras_sem_filtro():
+    board = ready(boot(new_flash()))
+    m = KEYS["M"]
+    board.adc[m] = REST + 123
+    board.ticks(2)
+    reply = board.command(72, m)
+    assert reply[0] == 72 and reply[63] == m and struct.unpack_from("<H", reply, 1)[0] == REST + 123
+
+
 def transfer(board, image):
     blocks = [image[i : i + 64].ljust(64, b"\xff") for i in range(0, len(image), 64)]
     total = sum(map(sum, blocks)) & 0xFFFFFF
@@ -731,6 +844,10 @@ def test_vem_da_1_04():
     comes_from("1.04")
 
 
+def test_vem_da_1_05():
+    comes_from("1.05")
+
+
 def comes_from(version):
     """Ajustes, calibração e perfis gravados por outra versão continuam nesta.
 
@@ -740,7 +857,7 @@ def comes_from(version):
     flash = new_flash()
     flash[CONFIRM - FLASH :] = zlib.decompress((Path(__file__).parent / f"memoria-{version}.z").read_bytes())
     board = ready(boot(flash))
-    assert board.command(0)[1:3] == b"\x05\x01"
+    assert board.command(0)[1:3] == b"\x06\x01"
     changed = struct.pack("<5H4B", 1230, 100, 200, 300, 250, 1, 1, 3, 0)
     for profile in range(4):
         for key in ("K", "Z"):

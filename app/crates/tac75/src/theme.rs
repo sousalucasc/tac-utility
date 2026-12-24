@@ -2,7 +2,8 @@
 
 use gpui::{rgb, rgba, FontWeight, Hsla};
 
-pub const APP_NAME: &str = "TAC75 Config";
+/// TAC Enhanced Control
+pub const APP_NAME: &str = "TEC";
 pub const FONT: &str = "Nunito Sans";
 
 pub const REGULAR: FontWeight = FontWeight::NORMAL;
@@ -36,4 +37,11 @@ colors! {
     overlay = rgba(0xB6C4D229);
     overlay_weak = rgba(0xAFBDCB14);
     overlay_strong = rgba(0xB6C4D266);
+}
+
+/// Cor entre `from` e `to`, de 0 a 1.
+pub fn mix(from: Hsla, to: Hsla, share: f32) -> Hsla {
+    let (a, b) = (from.to_rgb(), to.to_rgb());
+    let at = |a: f32, b: f32| a + (b - a) * share.clamp(0., 1.);
+    gpui::Rgba { r: at(a.r, b.r), g: at(a.g, b.g), b: at(a.b, b.b), a: at(a.a, b.a) }.into()
 }

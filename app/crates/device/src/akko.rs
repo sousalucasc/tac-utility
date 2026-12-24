@@ -119,6 +119,7 @@ fn read_akko(link: &mut impl Link) -> Result<Option<Snapshot>, LinkError> {
         KeySettings {
             actuation: um(actuation[slot]),
             rapid_trigger: mode[slot] & RAPID_TRIGGER != 0,
+            direct: false,
             split: press[slot] != release[slot],
             press: um(press[slot]),
             release: um(release[slot]),

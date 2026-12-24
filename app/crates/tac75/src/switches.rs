@@ -7,10 +7,11 @@ use crate::{
     drawing::switch_top,
     icons::Icon,
     lang::{name, tr, trf},
+    motion::Moving,
     remap::plain,
     studio::{Field, Studio},
     theme as t,
-    widgets::{card, card_title, label, mm, notice, text, toggle},
+    widgets::{card, card_title, label, mm, notice, text},
 };
 
 const SPACER_HELP: &str = "Peça que encurta o curso. O tamanho dela é descontado do curso do switch.";
@@ -166,6 +167,7 @@ impl Studio {
         let mut rows = vec![row(0, tr("Todas as marcas").into(), None, cx)];
         rows.extend(brands().into_iter().enumerate().map(|(i, brand)| row(i + 1, name(brand), Some(brand), cx)));
         let open = self.brand_menu;
+        let shown = self.motion.ease(Moving::Menu, open as u8 as f32);
         div()
             .relative()
             .flex_none()
@@ -198,13 +200,14 @@ impl Studio {
                         }),
                     ),
             )
-            .when(open, |el| {
+            .when(shown > 0., |el| {
                 el.child(deferred(
                     div()
                         .id("marcas")
-                        .occlude()
+                        .when(open, |el| el.occlude())
                         .absolute()
-                        .top(px(44.))
+                        .opacity(shown)
+                        .top(px(36. + 8. * shown))
                         .left_0()
                         .w_full()
                         .max_h(px(220.))
@@ -230,12 +233,13 @@ impl Studio {
         let spacer = self.common(|k| k.spacer);
         let on = self.has_selection() && spacer != Some(0);
         let ready = self.has_selection() && self.can_edit() && self.all_switches();
-        let switch = toggle("espacador", on, ready, false).debug_selector(|| "espacador".into()).when(ready, |el| {
-            el.on_click(cx.listener(move |this, _, _, cx| {
-                this.set_spacer(if on { 0 } else { FIRST_SPACER });
-                cx.notify();
-            }))
-        });
+        let switch =
+            self.switch("espacador", on, ready, false).debug_selector(|| "espacador".into()).when(ready, |el| {
+                el.on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_spacer(if on { 0 } else { FIRST_SPACER });
+                    cx.notify();
+                }))
+            });
         let active = on && ready;
         card().child(
             div()
@@ -250,8 +254,8 @@ impl Studio {
                     div()
                         .flex()
                         .items_center()
-                        .justify_between()
-                        .child(self.slider(Field::Spacer, 140., active, cx))
+                        .gap(px(16.))
+                        .child(self.slider(Field::Spacer, 60., active, cx))
                         .child(self.number(Field::Spacer, active, cx)),
                 )
                 .child(

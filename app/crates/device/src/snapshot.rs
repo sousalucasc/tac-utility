@@ -57,6 +57,10 @@ impl Snapshot {
         self.is_own() && self.version >= proto_hmk::ALL_SWITCHES
     }
 
+    pub fn has_direct(&self) -> bool {
+        self.is_own() && self.version >= proto_hmk::DIRECT_TRIGGER
+    }
+
     /// Quantas gravações faltam para chegar em `target`. `None` se algum valor
     /// não for aceitável.
     pub fn changes_to(&self, target: &Settings) -> Option<usize> {
@@ -90,6 +94,10 @@ impl Snapshot {
             }
         }
         for key in &mut settings.keys {
+            if !self.has_direct() && key.direct {
+                key.direct = false;
+                *key = key.clamped(key.travel());
+            }
             if self.is_own() {
                 let known = self.all_switches() || key.switch < proto_hmk::OLD_SWITCHES;
                 let spacer = if self.all_switches() { key.spacer } else { 0 };

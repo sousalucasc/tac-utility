@@ -1,11 +1,11 @@
 //! Estado do app e moldura das telas.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use device::{
@@ -27,13 +27,14 @@ use crate::{
     firmware::Update,
     icons::Icon,
     lang::{tr, trf},
+    motion::{Motion, Moving},
     theme as t,
-    widgets::{button, heading, icon_button, mm, text, tooltip, Tone},
+    widgets::{button, heading, icon_button, mm, text, toggle, tooltip, Tone},
 };
 
 pub const COUNT: usize = KEYS.len();
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page {
     Quick,
     Profiles,
@@ -100,21 +101,9 @@ impl Page {
         matches!(self, Page::Quick | Page::Actuation | Page::Rapid)
     }
 
-    /// Etapa do plano em que a tela fica pronta. `None` para as que já existem.
-    pub fn planned(self) -> Option<u8> {
-        match self {
-            Page::Quick
-            | Page::Actuation
-            | Page::Rapid
-            | Page::Switches
-            | Page::Calibration
-            | Page::General
-            | Page::Profiles
-            | Page::Firmware
-            | Page::Remap => None,
-            Page::Help => Some(3),
-            Page::Rgb | Page::Advanced | Page::Gamepad => Some(8),
-        }
+    /// Ainda não tem conteúdo.
+    pub fn is_planned(self) -> bool {
+        matches!(self, Page::Rgb | Page::Advanced | Page::Gamepad | Page::Help)
     }
 }
 
@@ -202,69 +191,6 @@ const MAX_NAME: usize = 24;
 /// mesmo se o aperto parou no meio.
 const BOTTOM: Um = NOMINAL_TRAVEL - 250;
 
-/// O que desliza na tela até o valor atual, em vez de pular.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Moving {
-    Knob(Field),
-    /// Profundidade no visualizador da atuação.
-    Depth,
-    /// Profundidade no cartão "ao vivo".
-    Live,
-}
-
-impl Moving {
-    fn close_enough(self) -> f32 {
-        match self {
-            Moving::Knob(_) => 0.002,
-            Moving::Depth | Moving::Live => 2.,
-        }
-    }
-}
-
-/// Posições mostradas, que perseguem as verdadeiras a cada quadro.
-#[derive(Default)]
-struct Motion {
-    shown: RefCell<HashMap<Moving, f32>>,
-    /// Quanto da distância se anda neste quadro.
-    step: f32,
-    last: Option<Instant>,
-    unsettled: Cell<bool>,
-}
-
-impl Motion {
-    /// Tempo para andar uns 2/3 da distância.
-    const PACE: f32 = 0.035;
-
-    fn next_frame(&mut self) {
-        let now = Instant::now();
-        // Depois de uma pausa, o movimento começa agora, e não quando ela começou.
-        let elapsed = match self.last.replace(now) {
-            Some(last) if self.unsettled.get() => (now - last).as_secs_f32().min(0.05),
-            _ => 0.016,
-        };
-        // Nas imagens de captura há um quadro só.
-        self.step = if cfg!(feature = "captura") { 1. } else { 1. - (-elapsed / Self::PACE).exp() };
-        self.unsettled.set(false);
-    }
-
-    fn follow(&self, what: Moving, target: f32) -> f32 {
-        let mut shown = self.shown.borrow_mut();
-        let value = shown.entry(what).or_insert(target);
-        *value += (target - *value) * self.step;
-        if (target - *value).abs() < what.close_enough() {
-            *value = target;
-        } else {
-            self.unsettled.set(true);
-        }
-        *value
-    }
-
-    fn jump(&self, what: Moving, target: f32) -> f32 {
-        self.shown.borrow_mut().insert(what, target);
-        target
-    }
-}
-
 pub struct Studio {
     pub page: Page,
     pub profile: Profile,
@@ -282,6 +208,10 @@ pub struct Studio {
     names: [String; 4],
     /// Onde os nomes ficam guardados. Vazio na demonstração.
     names_path: Option<PathBuf>,
+    /// Mostra o Direct Trigger, que ainda é experimental.
+    experimental: bool,
+    /// O arquivo existe quando a opção está ligada. Vazio na demonstração.
+    experimental_path: Option<PathBuf>,
     /// Perfis da demonstração. O ativo fica em `profile`.
     demo_profiles: [Profile; 4],
     demo_active: usize,
@@ -305,7 +235,13 @@ pub struct Studio {
     drag: Option<Drag>,
     edit: Option<Edit>,
     tracks: Rc<RefCell<HashMap<Field, Bounds<Pixels>>>>,
-    motion: Motion,
+    pub motion: Motion,
+    /// Tela anterior, de onde as cores do teclado partem.
+    pub came_from: Page,
+    hovered_tab: Option<Page>,
+    hovered_rail: Option<usize>,
+    /// Altura do painel lateral e de cada aba dele, na janela.
+    tab_tops: Rc<RefCell<HashMap<Option<Page>, Pixels>>>,
     pub focus: FocusHandle,
 }
 
@@ -328,6 +264,8 @@ impl Studio {
             brand_menu: false,
             names: Default::default(),
             names_path: None,
+            experimental: false,
+            experimental_path: None,
             demo_profiles: std::array::from_fn(|_| demo.clone()),
             demo_active: 0,
             file_message: None,
@@ -348,6 +286,10 @@ impl Studio {
             edit: None,
             tracks: Rc::default(),
             motion: Motion::default(),
+            came_from: Page::Quick,
+            hovered_tab: None,
+            hovered_rail: None,
+            tab_tops: Rc::default(),
             focus,
         }
     }
@@ -361,6 +303,7 @@ impl Studio {
         let writer = connection.writer();
         self.connection = Some(connection);
         self.load_names(backup::app_dir().join("nomes.txt"));
+        self.load_experimental(backup::app_dir().join("experimental-direct-trigger.txt"));
         self.follow(writer, events, cx);
         cx.on_app_quit(|this, _| {
             this.connection = None;
@@ -814,6 +757,49 @@ impl Studio {
         self.keyboard_data().is_none_or(|k| k.snapshot.all_switches())
     }
 
+    pub fn has_direct(&self) -> bool {
+        self.keyboard_data().is_none_or(|k| k.snapshot.has_direct())
+    }
+
+    pub fn is_experimental(&self) -> bool {
+        self.experimental
+    }
+
+    /// Uma tecla que já o usa nunca fica sem o interruptor na tela.
+    pub fn shows_direct(&self) -> bool {
+        self.experimental || self.profile.settings.keys.iter().any(|k| k.direct)
+    }
+
+    pub fn load_experimental(&mut self, path: PathBuf) {
+        self.experimental = path.exists();
+        self.experimental_path = Some(path);
+    }
+
+    /// Ao desligar, as teclas do perfil ativo voltam ao Rapid Trigger.
+    pub fn set_experimental(&mut self, on: bool) {
+        let used = self.profile.settings.keys.iter().any(|k| k.direct);
+        if !on && used {
+            if !self.can_edit() {
+                return;
+            }
+            self.change(|this| {
+                this.profile.settings.keys.iter_mut().filter(|k| k.direct).for_each(|k| {
+                    k.direct = false;
+                    *k = k.clamped(k.travel());
+                });
+            });
+        }
+        self.experimental = on;
+        // Se não der para guardar, vale até fechar o app.
+        if let Some(path) = &self.experimental_path {
+            let _ = if on {
+                path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(path, "1"))
+            } else {
+                std::fs::remove_file(path)
+            };
+        }
+    }
+
     pub fn knows_switch(&self, index: u8) -> bool {
         self.uses_switches() && (self.all_switches() || index < device::OLD_SWITCHES)
     }
@@ -842,7 +828,10 @@ impl Studio {
         let travel = self.travel();
         match field {
             Field::Actuation => (MIN_STEP, travel - MIN_STEP),
-            Field::Press | Field::Release => (MIN_STEP, MAX_SENSITIVITY),
+            Field::Press | Field::Release => {
+                let least = self.selection().map(KeySettings::least_sensitivity).max().unwrap_or(MIN_STEP);
+                (least, MAX_SENSITIVITY)
+            }
             Field::TopDeadzone | Field::BottomDeadzone => (0, MAX_DEADZONE),
             Field::Spacer => {
                 let first = self.profile.settings.keys[0].max_spacer();
@@ -905,8 +894,10 @@ impl Studio {
         }
     }
 
-    pub fn glide(&self, what: Moving, target: f32) -> f32 {
-        self.motion.follow(what, target)
+    /// Interruptor que desliza ao mudar.
+    pub fn switch(&self, id: &'static str, on: bool, enabled: bool, faded: bool) -> Stateful<Div> {
+        let slide = self.motion.ease(Moving::Toggle(id), on as u8 as f32);
+        toggle(id, slide, enabled, faded)
     }
 
     #[cfg(test)]
@@ -949,7 +940,8 @@ impl Studio {
         }
     }
 
-    /// Trilho de `length` pixels. Vertical: o topo é a tecla solta.
+    /// Na vertical, `length` pixels, com a tecla solta no topo. Na horizontal,
+    /// ocupa a largura que houver, a partir de `length`.
     pub fn slider(&self, field: Field, length: f32, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         const KNOB: f32 = 16.;
         let vertical = Self::is_vertical(field);
@@ -961,7 +953,9 @@ impl Studio {
             Some(drag) if drag.field == field && (drag.ratio - value).abs() * ((max - min) as f32) < 60. => {
                 self.motion.jump(Moving::Knob(field), drag.ratio)
             }
-            _ => self.motion.follow(Moving::Knob(field), value),
+            // Arrastar um ajuste pode empurrar outro, passo a passo.
+            Some(_) => self.motion.follow(Moving::Knob(field), value),
+            None => self.motion.ease(Moving::Knob(field), value),
         };
         let color = if enabled { t::accent() } else { t::text_muted() };
         let tracks = self.tracks.clone();
@@ -983,18 +977,18 @@ impl Studio {
                 .h(px(length))
                 .child(rail.left(px(6.)).w(px(4.)).h_full())
                 .child(fill.left(px(6.)).w(px(4.)).h(relative(ratio)))
-                .child(knob.top(px(length * ratio - KNOB / 2.)))
+                .child(knob.top(relative(ratio)).mt(px(-KNOB / 2.)))
         } else {
             body.h(px(KNOB))
-                .w(px(length))
+                .w_full()
                 .child(rail.top(px(6.)).h(px(4.)).w_full())
                 .child(fill.top(px(6.)).h(px(4.)).w(relative(ratio)))
-                .child(knob.left(px(length * ratio - KNOB / 2.)))
+                .child(knob.left(relative(ratio)).ml(px(-KNOB / 2.)))
         };
 
         div()
             .id(("controle", field as usize))
-            .flex_none()
+            .map(|el| if vertical { el.flex_none() } else { el.flex_1().min_w(px(length)) })
             .child(body.child(measure))
             .when(!enabled, |el| el.opacity(0.4))
             .when(enabled, |el| {
@@ -1169,7 +1163,7 @@ impl Studio {
 
     // Moldura
 
-    fn go(&mut self, page: Page) {
+    pub fn go(&mut self, page: Page) {
         // Sair da tela no meio da calibração deixaria o teclado sem digitar.
         if self.is_calibrating() && !self.is_demo() || self.is_updating() {
             return;
@@ -1180,7 +1174,14 @@ impl Studio {
         self.file_message = None;
         self.search.clear();
         self.brand_menu = false;
-        self.page = page;
+        if self.page != page {
+            self.motion.leave_page();
+            self.motion.restart(Moving::Page, 0.);
+            if self.page.section() != page.section() {
+                self.motion.forget(Moving::Tab);
+            }
+            self.came_from = std::mem::replace(&mut self.page, page);
+        }
     }
 
     fn rail(&self, cx: &mut Context<Self>) -> Div {
@@ -1190,7 +1191,21 @@ impl Studio {
             (tr("Ajuda"), Icon::Help, Section::Help, Page::Help),
         ];
         let current = self.page.section();
+        const STEP: f32 = 64.;
+        let chosen = items.iter().position(|(_, _, section, _)| *section == current).unwrap_or(0);
+        let mark = self.motion.ease(Moving::Rail, chosen as f32);
         div()
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(80. + STEP * mark))
+                    .left(px(8.))
+                    .w(px(64.))
+                    .h(px(48.))
+                    .rounded(px(6.))
+                    .bg(t::overlay()),
+            )
             .flex()
             .flex_col()
             .flex_none()
@@ -1201,8 +1216,10 @@ impl Studio {
             .pt(px(16.))
             .bg(t::sunken())
             .child(Icon::Logo.view(48.).text_color(t::text_strong()))
-            .children(items.map(|(name, icon, section, page)| {
+            .children(items.into_iter().enumerate().map(|(index, (name, icon, section, page))| {
                 let active = section == current;
+                let warm = self.hovered_rail == Some(index) && !active;
+                let warmth = self.motion.ease(Moving::HoverRail(index), warm as u8 as f32);
                 div()
                     .id(name)
                     .flex()
@@ -1214,8 +1231,12 @@ impl Studio {
                     .h(px(48.))
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .when(active, |el| el.bg(t::overlay()))
-                    .hover(|s| s.bg(t::overlay()))
+                    .bg(t::overlay().opacity(warmth))
+                    .active(|s| s.opacity(0.7))
+                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                        this.hovered_rail = over.then_some(index).or(this.hovered_rail.filter(|i| *i != index));
+                        cx.notify();
+                    }))
                     .child(icon.view(18.).text_color(if active { t::accent() } else { t::text() }))
                     .child(text(name, 12.).font_weight(t::SEMIBOLD))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1227,8 +1248,13 @@ impl Studio {
 
     fn tab(&self, page: Page, cx: &mut Context<Self>) -> Stateful<Div> {
         let active = self.page == page;
+        let warm = self.hovered_tab == Some(page) && !active;
+        let warmth = self.motion.ease(Moving::HoverTab(page), warm as u8 as f32);
+        // Sem a posição medida, a própria aba faz a marca.
+        let marked = active && !self.tab_tops.borrow().contains_key(&Some(page));
         div()
             .id(page.title())
+            .child(self.tab_top(Some(page)))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -1236,14 +1262,45 @@ impl Studio {
             .px(px(16.))
             .rounded(px(8.))
             .cursor_pointer()
-            .when(active, |el| el.bg(t::overlay()))
-            .hover(|s| s.bg(t::overlay()))
+            .relative()
+            .bg(t::overlay().opacity(if marked { 1. } else { warmth }))
+            .active(|s| s.opacity(0.7))
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                this.hovered_tab = over.then_some(page).or(this.hovered_tab.filter(|p| *p != page));
+                cx.notify();
+            }))
             .child(page.icon().view(18.).text_color(if active { t::accent() } else { t::text() }))
-            .child(text(page.title(), 14.).font_weight(t::SEMIBOLD))
+            .child(text(page.title(), 14.).font_weight(t::SEMIBOLD).flex_1().whitespace_nowrap())
+            .when(page.is_planned(), |el| {
+                el.child(text(tr("BREVE"), 10.).font_weight(t::BOLD).text_color(t::text_muted()).whitespace_nowrap())
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.go(page);
                 cx.notify();
             }))
+    }
+
+    /// Anota onde uma aba, ou o painel, ficou na janela.
+    fn tab_top(&self, what: Option<Page>) -> impl IntoElement {
+        let tops = self.tab_tops.clone();
+        canvas(
+            move |bounds, _, _| {
+                tops.borrow_mut().insert(what, bounds.origin.y);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// Marca da aba ativa, que desliza de uma para a outra.
+    fn tab_mark(&self) -> Option<Div> {
+        let tops = self.tab_tops.borrow();
+        let top = (*tops.get(&Some(self.page))? - *tops.get(&None)?).as_f32();
+        let top = self.motion.ease(Moving::Tab, top);
+        Some(div().absolute().left(px(16.)).right(px(16.)).top(px(top)).h(px(40.)).rounded(px(8.)).bg(t::overlay()))
     }
 
     fn side_panel(&self, cx: &mut Context<Self>) -> Div {
@@ -1266,6 +1323,9 @@ impl Studio {
             Section::Help => tr("Ajuda"),
         };
         div()
+            .relative()
+            .child(self.tab_top(None))
+            .children(self.tab_mark())
             .flex()
             .flex_col()
             .flex_none()
@@ -1287,11 +1347,8 @@ impl Studio {
                     .children(pages.iter().map(|page| self.tab(*page, cx)))
             }))
             .child(div().flex_1())
-            .child(
-                text(concat!("TAC75 Config v", env!("CARGO_PKG_VERSION")), 14.)
-                    .text_center()
-                    .text_color(t::text_muted()),
-            )
+            .child(text("TAC Enhanced Control", 12.).text_center().text_color(t::text_muted()))
+            .child(text(concat!("TEC v", env!("CARGO_PKG_VERSION")), 14.).text_center().text_color(t::text_muted()))
     }
 
     fn device_card(&self) -> Div {
@@ -1451,7 +1508,7 @@ impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.motion.next_frame();
         let view = self.view(cx);
-        if self.motion.unsettled.get() {
+        if self.motion.is_unsettled() {
             window.request_animation_frame();
         }
         view
@@ -1460,6 +1517,9 @@ impl Render for Studio {
 
 impl Studio {
     fn view(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let entry = self.motion.ease(Moving::Page, 1.);
+        // O conteúdo sobe um pouco enquanto aparece. O teclado fica no lugar.
+        let enter = |el: Div| el.relative().top(px(8. * (1. - entry))).opacity(0.2 + 0.8 * entry);
         div()
             .id("raiz")
             .track_focus(&self.focus)
@@ -1527,11 +1587,11 @@ impl Studio {
                                 .child(keyboard),
                         )
                     })
-                    .child(self.page_title(cx))
+                    .child(enter(self.page_title(cx)))
                     .map(|el| match self.page {
                         // A lista de switches ocupa o que sobrar da janela.
-                        Page::Switches => el.child(self.screen(cx).flex_1().min_h(px(360.))),
-                        _ => el.child(self.screen(cx).flex_none()),
+                        Page::Switches => el.child(enter(self.screen(cx)).flex_1().min_h(px(360.))),
+                        _ => el.child(enter(self.screen(cx)).flex_none()),
                     }),
             )
     }
@@ -1584,7 +1644,7 @@ pub fn version(v: u16) -> String {
 pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp) {
     let dir = std::path::PathBuf::from(std::env::var("TAC75_CAPTURA").unwrap_or_else(|_| "capturas".into()));
     std::fs::create_dir_all(&dir).expect("pasta das capturas");
-    let scenes: [(&str, fn(&mut Studio)); 23] = [
+    let scenes: [(&str, fn(&mut Studio)); 24] = [
         ("01-rapidas", |s| s.page = Page::Quick),
         ("01b-rapidas-selecao", |s| {
             s.selected = [true; COUNT];
@@ -1596,6 +1656,7 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
             s.set_value(Field::Simulation, 3800);
         }),
         ("03-rapid", |s| {
+            s.experimental = true;
             s.page = Page::Rapid;
             s.change_selected(|k| (k.split, k.release) = (true, 200));
         }),
@@ -1639,7 +1700,22 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
         }),
         ("09d-proprio-rapidas", |s| {
             s.go(Page::Quick);
+            s.change_selected(|k| {
+                k.set_rapid_trigger(true);
+                (k.continuous, k.split, k.press, k.release) = (true, true, 300, 200);
+                (k.top_deadzone, k.bottom_deadzone) = (200, 300);
+            });
             s.on_event(Event::Depth(48, 2370));
+        }),
+        ("09e-proprio-direct", |s| {
+            s.on_event(Event::Depth(48, 0));
+            s.experimental = true;
+            s.go(Page::Rapid);
+            s.selected = std::array::from_fn(|i| ["B", "N", "M"].contains(&KEYS[i].label));
+            s.change_selected(|k| {
+                (k.rapid_trigger, k.continuous, k.direct, k.split) = (true, true, true, false);
+                (k.actuation, k.press, k.release) = (100, 100, 100);
+            });
         }),
         ("10-proprio-calibrando", |s| {
             s.on_event(Event::Depth(48, 0));
@@ -1706,8 +1782,12 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
         (true, None) => keyboard.to_vec(),
         (false, _) => scenes.to_vec(),
     };
+    let chosen = std::env::var("TAC75_TAMANHO").ok();
+    let (width, height) = chosen
+        .and_then(|size| size.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
+        .unwrap_or((1440., 900.));
     // Uma janela que nunca apareceu ainda não tem tamanho.
-    let _ = window.update(cx, |_, window, _| window.resize(gpui::size(px(1440.), px(900.))));
+    let _ = window.update(cx, |_, window, _| window.resize(gpui::size(px(width), px(height))));
     let pause = Duration::from_millis(400);
     cx.background_executor().timer(Duration::from_secs(1)).await;
     for (name, prepare) in scenes {

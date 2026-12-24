@@ -3,6 +3,10 @@ name = "tac75"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "tec"
+path = "src/main.rs"
+
 [features]
 # Salva imagens das telas para o README.
 captura = ["gpui/test-support", "gpui_platform/test-support"]
@@ -17,3 +21,6 @@ model.workspace = true
 [dev-dependencies]
 futures-channel = "0.3"
 gpui = { workspace = true, features = ["test-support"] }
+
+[build-dependencies]
+embed-resource = "3"

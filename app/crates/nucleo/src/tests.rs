@@ -99,6 +99,7 @@ fn igual_ao_simulador_do_app() {
         let s = KeySettings {
             actuation: c.actuation,
             rapid_trigger: c.rapid_trigger,
+            direct: false,
             split: true,
             press: c.press,
             release: c.release,
@@ -237,4 +238,83 @@ fn aperto_pela_metade_nao_vira_fundo() {
     assert!(press(&mut b, 2150, 2150));
     assert!(press(&mut b, 2700, 2600));
     assert!((2600..2606).contains(&b.result().unwrap()));
+}
+
+/// Uma tecla no Direct Trigger, que já mediu o próprio ruído parada.
+struct Finger {
+    state: State,
+    direct: Direct,
+    config: Config,
+}
+
+impl Finger {
+    fn new(sensitivity: u16) -> Self {
+        let mut direct = Direct::default();
+        (0..3000).for_each(|i| {
+            direct.filter(CAL.rest + i % 3, true);
+        });
+        let config = Config { actuation: 100, press: sensitivity, release: sensitivity, continuous: true, ..config() };
+        Finger { state: State::default(), direct, config }
+    }
+
+    /// Uma leitura nova, a cada 0,19 ms no teclado.
+    fn feel(&mut self, reading: u16) -> bool {
+        let curve = Curve::new(TIKKEN).unwrap();
+        let r = self.direct.filter(reading, false);
+        let depth = curve.depth(CAL, r);
+        let margin = curve.depth(CAL, r + self.direct.margin()) - depth;
+        self.state.update_direct(&mut self.direct, &self.config, depth, 4000, margin)
+    }
+
+    /// Vai até `reading` em `steps` leituras e devolve em qual mudou de estado.
+    fn slide(&mut self, from: u16, to: u16, steps: u16) -> Option<u16> {
+        let was = self.feel(from);
+        (1..=steps).find(|i| {
+            let at = from as i32 + (to as i32 - from as i32) * *i as i32 / steps as i32;
+            self.feel(at as u16) != was
+        })
+    }
+}
+
+#[test]
+fn direct_dedo_rapido_precisa_de_menos_distancia() {
+    let moved = |steps: u16| {
+        let mut finger = Finger::new(100);
+        finger.slide(CAL.rest, 1900, 100);
+        (0..200).for_each(|_| assert!(finger.feel(1900)));
+        300 * finger.slide(1900, 1600, steps).unwrap() as u32 / steps as u32
+    };
+    let (fast, slow) = (moved(60), moved(3000));
+    assert!(fast < slow, "rápido {fast}, devagar {slow}");
+}
+
+#[test]
+fn direct_ignora_leitura_errada_e_tremida_depois_do_toque() {
+    let mut finger = Finger::new(50);
+    finger.slide(CAL.rest, 1900, 60);
+    (0..100).for_each(|_| assert!(finger.feel(1900)));
+    for i in 0..400 {
+        assert!(finger.feel(if i % 20 == 0 { 1500 } else { 1900 }), "uma leitura solta");
+    }
+    // Logo depois de soltar, um repique pequeno não aperta de novo.
+    let at = 1900 - 300 * finger.slide(1900, 1600, 60).unwrap() / 60;
+    for i in 0..20 {
+        assert!(!finger.feel(at + [0, 6, 12, 6][i % 4]), "repique {i}");
+    }
+    // Um toque de verdade, sim.
+    assert!(finger.slide(at, at + 200, 40).is_some());
+}
+
+#[test]
+fn direct_mede_o_ruido_da_tecla() {
+    let noisy = |size: u16| {
+        let mut direct = Direct::default();
+        (0..5000u32).for_each(|i| {
+            direct.filter(CAL.rest + (i.wrapping_mul(2654435761) >> 20) as u16 % (size + 1), true);
+        });
+        direct.margin()
+    };
+    assert_eq!(noisy(0), 8, "nunca menos que o mínimo");
+    assert!(noisy(40) > noisy(10), "{} e {}", noisy(40), noisy(10));
+    assert!(noisy(400) <= 48, "nem mais que o máximo");
 }

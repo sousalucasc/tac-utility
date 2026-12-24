@@ -1,6 +1,6 @@
 # Firmware do TAC75 HE
 
-**Em uso em um TAC75 HE desde 24/12/2026**, gravado pelo USB, sem abrir o teclado. Só esse teclado foi testado. A versão atual é a 1.05, a que está em uso. Espaçadores só foram testados no teclado virtual.
+**Em uso em um TAC75 HE desde 24/12/2026**, gravado pelo USB, sem abrir o teclado. Só esse teclado foi testado. A versão atual é a 1.06, a que está em uso. O ganho do Direct Trigger só foi medido no teclado virtual. Espaçadores só foram testados no teclado virtual.
 
 | Pasta | Conteúdo |
 |---|---|
@@ -15,10 +15,11 @@
 - **Um switch por tecla**, de uma lista de 54, com o curso de cada um, e **espaçador** de 0,05 mm em 0,05 mm. A tecla fica com pelo menos 2 mm de curso.
 - **Aproveita a calibração da Akko**, que o bootloader não apaga, até você fazer a guiada.
 - **Ruído**: o repouso acompanha a leitura depois que o USB liga, o ruído comum a todas as teclas é descontado, e uma tecla só sai do zero acima de 12 unidades (24 até a 1.04). Por isso, atuação abaixo de uns 0,2 mm aciona por volta desse ponto. Tecla apertada mexe na leitura das vizinhas, e o repouso delas não muda por causa disso.
+- **Direct Trigger**, por tecla e desligado de fábrica. É um Rapid Trigger com filtro que acompanha o dedo e sensibilidade que cai quanto mais rápido ele se move. Mede o ruído de cada tecla solta e nunca reage a menos que 4 vezes ele. Depois de cada toque, o limiar sobe e volta em uns 8 ms, para não contar um repique. Só essas teclas usam o filtro leve; as outras seguem como antes.
 - **Calibração com um aperto** por tecla. Aperto raso, abaixo de 3/4 do fundo conhecido, não conta.
 - **4 perfis e camada Fn**, com as 83 teclas já no mapa.
 - **Trava contra firmware travado** (`guard.c`), explicada abaixo.
-- **Comandos novos**, de 64 a 71: atualização, aprovação, calibração, profundidade em µm e troca de perfil. O `hmkconf` não serve para este firmware: o formato dos ajustes mudou.
+- **Comandos novos**, de 64 a 72: atualização, aprovação, calibração, profundidade em µm, troca de perfil e sensores sem filtro. O `hmkconf` não serve para este firmware: o formato dos ajustes mudou.
 
 **O que ele não tem:** RGB, trava da tecla Windows, troca WASD e roda do mouse no teclado.
 

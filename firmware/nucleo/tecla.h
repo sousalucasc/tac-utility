@@ -34,9 +34,12 @@ typedef struct {
   uint16_t bottom_deadzone;
   uint16_t press;
   uint16_t release;
-  bool rapid_trigger;
+  // TRIGGER_*
+  uint8_t rapid_trigger;
   bool continuous;
 } trigger_config_t;
+
+enum { TRIGGER_FIXED, TRIGGER_RAPID, TRIGGER_DIRECT, TRIGGER_COUNT };
 
 typedef struct {
   uint16_t extremum;
@@ -73,6 +76,44 @@ uint16_t key_shown(const trigger_config_t *config, uint16_t depth, uint16_t trav
 
 // Processa uma leitura e diz se a tecla está acionada.
 bool key_update(trigger_state_t *state, const trigger_config_t *config, uint16_t depth, uint16_t travel);
+
+// Direct Trigger: a mesma regra, com um filtro que acompanha o dedo e uma
+// sensibilidade que depende da velocidade. Só reage a movimento já feito.
+//
+// Como em um trigger de bateria, logo depois de um toque o limiar sobe e cai em
+// poucos ms. Isso evita o toque duplo sem engolir um toque de verdade.
+
+typedef struct {
+  // Duas leituras anteriores, para a mediana
+  uint16_t last[2];
+  // Leitura filtrada, com 8 bits de fração
+  uint32_t value;
+  // Profundidade que segue a atual com atraso, com 8 bits de fração. A distância
+  // entre as duas cresce com a velocidade.
+  uint32_t trail;
+  // Quanto a leitura solta varia, em média, com 8 bits de fração
+  uint16_t noise;
+  // Leituras que faltam para o limiar voltar ao normal
+  uint8_t mask;
+  bool started;
+  // Última profundidade, para quem chama
+  uint16_t depth;
+} direct_t;
+
+// Uma leitura nova, já sem o ruído comum. Devolve a filtrada. `resting` diz que
+// a tecla está solta: é quando o ruído dela é medido.
+uint16_t direct_filter(direct_t *direct, uint16_t reading, bool resting);
+
+// Unidades do sensor que ainda podem ser ruído.
+uint16_t direct_margin(const direct_t *direct);
+
+// Como `key_update`. Chamada uma vez por leitura nova. `margin` é quanto
+// `direct_margin` vale em µm nesta profundidade.
+bool key_update_direct(trigger_state_t *state, direct_t *direct, const trigger_config_t *config,
+                     uint16_t depth, uint16_t travel, uint16_t margin);
+
+// A tecla estava acionada na última leitura?
+bool key_is_down(const trigger_state_t *state);
 
 // Recusa combinações em que a tecla nunca acionaria ou nunca soltaria.
 bool key_config_valid(const trigger_config_t *config, uint16_t travel);

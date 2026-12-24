@@ -100,6 +100,95 @@ bool key_update(trigger_state_t *state, const trigger_config_t *config, uint16_t
   return false;
 }
 
+static uint16_t median(uint16_t a, uint16_t b, uint16_t c) {
+  const uint16_t low = a < b ? a : b;
+  const uint16_t high = a < b ? b : a;
+  return c < low ? low : c > high ? high : c;
+}
+
+// Ruído médio aceito, em unidades com 8 bits de fração. Começa no maior, até a
+// tecla solta mostrar o dela.
+#define DIRECT_NOISE_MIN (2 << 8)
+#define DIRECT_NOISE_MAX (12 << 8)
+
+uint16_t direct_filter(direct_t *direct, uint16_t reading, bool resting) {
+  if (!direct->started) {
+    *direct = (direct_t){.last = {reading, reading},
+                         .value = (uint32_t)reading << 8,
+                         .noise = DIRECT_NOISE_MAX,
+                         .started = true};
+    return reading;
+  }
+  // Uma leitura errada sozinha some na mediana.
+  const uint32_t now = (uint32_t)median(direct->last[0], direct->last[1], reading) << 8;
+  direct->last[0] = direct->last[1];
+  direct->last[1] = reading;
+  const uint32_t distance = now > direct->value ? now - direct->value : direct->value - now;
+  if (resting) {
+    const int32_t seen = (int32_t)(distance < DIRECT_NOISE_MAX ? distance : DIRECT_NOISE_MAX);
+    const int32_t noise = direct->noise + (seen - direct->noise) / 128;
+    direct->noise = (uint16_t)(noise > DIRECT_NOISE_MIN ? noise : DIRECT_NOISE_MIN);
+  }
+  // Quanto mais longe do ruído, menos filtro.
+  const uint8_t weight = distance <= 3u * direct->noise ? 3 : distance <= 8u * direct->noise ? 2 : 1;
+  if (now > direct->value)
+    direct->value += distance >> weight;
+  else
+    direct->value -= distance >> weight;
+  return (uint16_t)((direct->value + 128) >> 8);
+}
+
+uint16_t direct_margin(const direct_t *direct) { return (uint16_t)((4u * direct->noise + 255) >> 8); }
+
+// Menor sensibilidade do Direct Trigger, com o dedo rápido, em µm
+#define DIRECT_LEAST 40
+// Leituras até o limiar voltar ao normal depois de um toque, uns 8 ms. Um dedo
+// não vai e volta nesse tempo.
+#define DIRECT_MASK 43
+
+// Devagar, exige o ajuste. Quanto mais o dedo corre no sentido certo (`lead`),
+// menos exige. Velocidade menor que o ruído não conta.
+static uint32_t direct_need(const direct_t *direct, uint16_t setting, int32_t lead, uint16_t margin) {
+  const int32_t least = margin > DIRECT_LEAST ? margin : DIRECT_LEAST;
+  const int32_t need = lead > margin / 2 ? setting - 2 * (lead - margin / 2) : setting;
+  return (uint32_t)(need > least ? need : least) + (uint32_t)setting * direct->mask / DIRECT_MASK;
+}
+
+static bool direct_go(trigger_state_t *state, direct_t *direct, uint8_t phase, uint16_t position) {
+  direct->mask = DIRECT_MASK;
+  return go(state, phase, position);
+}
+
+bool key_update_direct(trigger_state_t *state, direct_t *direct, const trigger_config_t *config,
+                       uint16_t depth, uint16_t travel, uint16_t margin) {
+  const uint16_t position = key_position(config, depth, travel);
+  // Positivo descendo, negativo subindo
+  const int32_t lead = (int32_t)depth - (int32_t)(direct->trail >> 8);
+  direct->trail = (uint32_t)((int32_t)direct->trail + (((int32_t)depth << 8) - (int32_t)direct->trail) / 4);
+  if (direct->mask)
+    direct->mask--;
+
+  if (state->phase == IDLE)
+    return position > config->actuation && direct_go(state, direct, DOWN, position);
+  if (position <= (config->continuous ? 0 : config->actuation))
+    return go(state, IDLE, position);
+
+  if (state->phase == DOWN) {
+    if (position + direct_need(direct, config->release, -lead, margin) <= state->extremum)
+      return direct_go(state, direct, UP, position);
+    if (position > state->extremum)
+      state->extremum = position;
+    return true;
+  }
+  if (state->extremum + direct_need(direct, config->press, lead, margin) <= position)
+    return direct_go(state, direct, DOWN, position);
+  if (position < state->extremum)
+    state->extremum = position;
+  return false;
+}
+
+bool key_is_down(const trigger_state_t *state) { return state->phase == DOWN; }
+
 bool key_config_valid(const trigger_config_t *config, uint16_t travel) {
   const uint16_t ceiling = ceiling_of(config, travel);
   if (config->actuation == 0 || config->actuation < config->top_deadzone || config->actuation >= ceiling)

@@ -23,6 +23,8 @@ pub const PRESSES: u8 = 1;
 pub const TELLS_PART: u16 = 0x0103;
 /// Primeira versão com a lista completa de switches e o espaçador.
 pub const ALL_SWITCHES: u16 = 0x0104;
+/// Primeira versão com o Direct Trigger.
+pub const DIRECT_TRIGGER: u16 = 0x0106;
 /// Switches que as versões anteriores conhecem.
 pub const OLD_SWITCHES: u8 = 8;
 
@@ -162,7 +164,7 @@ fn encode_key(k: &KeySettings) -> [u8; ACTUATION_SIZE] {
     for (at, um) in [k.actuation, k.top_deadzone, k.bottom_deadzone, k.press, release].into_iter().enumerate() {
         bytes[2 * at..2 * at + 2].copy_from_slice(&um.to_le_bytes());
     }
-    bytes[10] = k.rapid_trigger as u8;
+    bytes[10] = k.rapid_trigger as u8 + k.is_direct() as u8;
     bytes[11] = k.continuous as u8;
     bytes[12] = k.switch;
     bytes[13] = (k.spacer / SPACER_STEP) as u8;
@@ -179,7 +181,8 @@ fn decode_key(b: &[u8]) -> Option<KeySettings> {
         press: um(3),
         release: um(4),
         split: um(3) != um(4),
-        rapid_trigger: flag(b[10])?,
+        rapid_trigger: (b[10] <= 2).then_some(b[10] > 0)?,
+        direct: b[10] == 2,
         continuous: flag(b[11])?,
         switch: ((b[12] as usize) < SWITCHES.len()).then_some(b[12])?,
         spacer: 0,
@@ -291,6 +294,7 @@ mod tests {
         let k = KeySettings {
             actuation: 1234,
             rapid_trigger: true,
+            direct: true,
             split: true,
             press: 100,
             release: 250,
@@ -306,6 +310,8 @@ mod tests {
         let mut reply = [0; 64];
         reply[1..57].copy_from_slice(&packet[5..61]);
         assert_eq!(actuations(&reply).unwrap(), [k; 4]);
+        assert_eq!(encode_key(&k)[10], 2);
+        assert_eq!(encode_key(&KeySettings { rapid_trigger: false, ..k })[10], 0, "sem o Rapid Trigger, não vale");
         reply[1 + 13] = 255;
         assert_eq!(actuations(&reply).unwrap()[0].spacer, 0);
         reply[1 + 12] = 200;

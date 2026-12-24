@@ -82,6 +82,10 @@ class Board:
         self.now = 0
         self.crc = 0xFFFFFFFF
         self.row = 0
+        # O teclado faz umas 5 varreduras por milissegundo. Uma só é mais rápida de
+        # simular, e basta para quase tudo.
+        self.rasters = 1
+        self.jitter = lambda: 0
         self.errors, self.touched = [], set()
         self.unlocked, self.programming, self.before = False, False, None
         self.adc = [0] * 90
@@ -278,20 +282,28 @@ class Board:
 
     def tick(self, instructions=60_000):
         """Um milissegundo: o programa anda, e as interrupções chegam."""
-        self.run(self.pc, 0, count=instructions)
-        self.pc = self.uc.reg_read(UC_ARM_REG_PC)
+        for part in range(self.rasters):
+            self.run(self.pc, 0, count=instructions // self.rasters)
+            self.pc = self.uc.reg_read(UC_ARM_REG_PC)
+            if part:
+                self.read_sensors()
         self.now += 1
         if self.regs.get(0xE000E010, 0) & 1:
             self.call("SysTick_Handler")
-        if self.regs.get(0x40026008, 0) & 1:  # DMA ligado
-            for _ in range(6):
-                values = [4095 - self.adc[self.row * 15 + i] for i in range(15)]
-                self.uc.mem_write(self.sym["adc_buffer"], struct.pack("<15H", *values))
-                self.call("DMA1_Channel1_IRQHandler")
-                self.row = (self.row + 1) % 6
+        self.read_sensors()
         if self.watchdog and self.now - self.fed > 6500:
             self.reset = True
             raise Reset
+
+    def read_sensors(self):
+        """Uma varredura das 6 linhas. `jitter` é o ruído de cada leitura."""
+        if not self.regs.get(0x40026008, 0) & 1:  # DMA desligado
+            return
+        for _ in range(6):
+            values = [4095 - min(4095, max(0, self.adc[self.row * 15 + i] + self.jitter())) for i in range(15)]
+            self.uc.mem_write(self.sym["adc_buffer"], struct.pack("<15H", *values))
+            self.call("DMA1_Channel1_IRQHandler")
+            self.row = (self.row + 1) % 6
 
     def ticks(self, n, **kw):
         for _ in range(n):

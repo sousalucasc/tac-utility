@@ -1080,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "device"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "futures-channel",
  "hidapi",
@@ -2965,7 +2965,7 @@ dependencies = [
 
 [[package]]
 name = "model"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "moxcms"
@@ -3101,7 +3101,7 @@ dependencies = [
 
 [[package]]
 name = "nucleo"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cc",
  "model",
@@ -3958,11 +3958,11 @@ dependencies = [
 
 [[package]]
 name = "proto-akko"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "proto-hmk"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "model",
 ]
@@ -4909,9 +4909,10 @@ dependencies = [
 
 [[package]]
 name = "tac75"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "device",
+ "embed-resource",
  "futures-channel",
  "futures-util",
  "gpui",

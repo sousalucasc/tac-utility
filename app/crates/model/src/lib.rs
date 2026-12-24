@@ -18,6 +18,8 @@ pub type Um = u16;
 pub struct KeySettings {
     pub actuation: Um,
     pub rapid_trigger: bool,
+    /// Direct Trigger: reage à velocidade do dedo. Só vale com o Rapid Trigger.
+    pub direct: bool,
     /// Quando falso, `release` acompanha `press`.
     pub split: bool,
     pub press: Um,
@@ -36,6 +38,7 @@ impl Default for KeySettings {
         KeySettings {
             actuation: 1600,
             rapid_trigger: false,
+            direct: false,
             split: false,
             press: 400,
             release: 400,
@@ -49,6 +52,8 @@ impl Default for KeySettings {
 }
 
 pub const MIN_STEP: Um = 100;
+/// Menor sensibilidade com o Direct Trigger.
+pub const DIRECT_STEP: Um = 50;
 pub const MAX_SENSITIVITY: Um = 2350;
 pub const MAX_DEADZONE: Um = 1000;
 pub const SPACER_STEP: Um = 50;
@@ -86,9 +91,9 @@ impl KeySettings {
         self.actuation = self.actuation.clamp(min, max);
         // Com o Rapid Trigger desligado, a sensibilidade guardada não muda.
         if self.rapid_trigger {
-            let limit = MAX_SENSITIVITY.min(max);
-            self.press = self.press.clamp(MIN_STEP, limit);
-            self.release = if self.split { self.release.clamp(MIN_STEP, limit) } else { self.press };
+            let (least, limit) = (self.least_sensitivity(), MAX_SENSITIVITY.min(max));
+            self.press = self.press.clamp(least, limit);
+            self.release = if self.split { self.release.clamp(least, limit) } else { self.press };
         }
         self
     }
@@ -103,11 +108,23 @@ impl KeySettings {
         }
     }
 
+    pub fn is_direct(&self) -> bool {
+        self.rapid_trigger && self.direct
+    }
+
+    pub fn least_sensitivity(&self) -> Um {
+        if self.is_direct() {
+            DIRECT_STEP
+        } else {
+            MIN_STEP
+        }
+    }
+
     /// Mesmo ajuste para o teclado, ainda que o app o mostre de outro jeito.
     pub fn same_as(&self, other: &Self) -> bool {
         let plain = |k: &Self| {
             let release = if k.split { k.release } else { k.press };
-            KeySettings { split: release != k.press, release, ..*k }
+            KeySettings { split: release != k.press, release, direct: k.is_direct(), ..*k }
         };
         plain(self) == plain(other)
     }
@@ -221,6 +238,16 @@ mod tests {
         assert_eq!(s.clamped(4000), s);
         s.set_rapid_trigger(true);
         assert_eq!((s.press, s.release), (400, 400));
+    }
+
+    #[test]
+    fn direct_trigger_desce_mais_e_so_vale_com_o_rapid() {
+        let mut s = KeySettings { rapid_trigger: true, direct: true, press: 10, ..Default::default() };
+        assert_eq!(s.clamped(4000).press, 50);
+        s.direct = false;
+        assert_eq!(s.clamped(4000).press, 100, "sem ele, volta ao mínimo de antes");
+        let off = KeySettings { direct: true, ..Default::default() };
+        assert!(!off.is_direct() && off.same_as(&KeySettings::default()));
     }
 
     #[test]

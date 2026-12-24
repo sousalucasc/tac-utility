@@ -351,6 +351,16 @@ static void command_process(void) {
       out->depths[i] = key_matrix[i + p->offset].depth;
     break;
   }
+  case COMMAND_RAW_READINGS: {
+    const command_in_analog_info_t *p = &in->analog_info;
+
+    COMMAND_VERIFY(p->offset < NUM_KEYS);
+
+    for (uint32_t i = 0;
+         i < M_ARRAY_SIZE(out->raw_readings) && i + p->offset < NUM_KEYS; i++)
+      out->raw_readings[i] = matrix_raw_reading((uint8_t)(i + p->offset));
+    break;
+  }
     //--------------------------------------------------------------------+
     // Per-profile commands
     //--------------------------------------------------------------------+
@@ -521,7 +531,7 @@ static void command_process(void) {
 
   // Diz a que posição a resposta se refere. Sem isto, dois programas abertos ao
   // mesmo tempo trocam as respostas um do outro. Estas três deixam o fim livre.
-  if (in->command_id == COMMAND_DEPTHS)
+  if (in->command_id == COMMAND_DEPTHS || in->command_id == COMMAND_RAW_READINGS)
     out_buf[RAW_HID_EP_SIZE - 1] = in->analog_info.offset;
   else if (in->command_id == COMMAND_GET_ACTUATION_MAP)
     out_buf[RAW_HID_EP_SIZE - 1] = in->actuation_map.offset;

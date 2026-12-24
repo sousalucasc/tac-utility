@@ -1,109 +1,191 @@
-# TAC75 Config
+<div align="center">
 
-**English** · [Português](README.pt-BR.md)
+<img src="app/assets/icon/icon.svg" width="92" alt="">
 
-An app to configure the **Akko TAC75 HE** on Windows, written in Rust with no Electron, plus an **optional custom firmware**.
+# TEC
 
-**[Download the latest version](https://github.com/sousalucasc/tac75-config/releases/latest)** · 64-bit Windows 10 or 11, no installation
+**TAC Enhanced Control**
 
-![Quick settings, with live key depth](imagens/rapidas.png)
+A fast, native configurator for the **Akko TAC75 HE**, with an optional custom firmware.<br>
+Written in Rust. No Electron.
+
+[![Release](https://img.shields.io/github/v/release/sousalucasc/tac-utility?style=flat-square&label=release&labelColor=181A1B&color=FFD45C)](https://github.com/sousalucasc/tac-utility/releases/latest)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-3B82F6?style=flat-square&labelColor=181A1B)
+![Rust and GPUI](https://img.shields.io/badge/Rust-GPUI-63B79F?style=flat-square&labelColor=181A1B)
+![Firmware under GPL-3.0](https://img.shields.io/badge/firmware-GPL--3.0-7C848D?style=flat-square&labelColor=181A1B)
+
+**[Download](https://github.com/sousalucasc/tac-utility/releases/latest)** ·
+[Features](#features) ·
+[Direct Trigger](#direct-trigger) ·
+[Get started](#get-started) ·
+[Risks](#risks) ·
+[Português](README.pt-BR.md)
+
+<img src="imagens/demo.gif" width="900" alt="Selecting two keys, watching them move live, and turning on Continuous Rapid Trigger and Direct Trigger">
+
+</div>
 
 > [!CAUTION]
-> **Installing the custom firmware can brick your keyboard.** It erases Akko's firmware, it has been tested on **a single keyboard**, and in the worst case recovery means opening the keyboard and using an SWD programmer. Read [Risks](#risks) first.
+> **The custom firmware can brick your keyboard.** It erases Akko's firmware and has been tested on **a single keyboard**. In the worst case, recovery means opening the keyboard and using an SWD programmer. Read the [risks](#risks) first.
 >
-> The app also works with the original Akko firmware. If you only want to change settings, **you do not need to install any firmware**.
+> **You do not need it to use the app.** TEC also works with the original Akko firmware.
 
 ## Features
 
-| | Akko firmware | Custom firmware |
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### Per-key control
+Actuation point, Rapid Trigger and deadzones for each key. The visualizer shows the actuation point, both deadzones and the key moving, live.
+
+</td>
+<td width="50%" valign="top">
+
+### Changes you can undo
+<kbd>Ctrl</kbd>+<kbd>Z</kbd> works on everything you edit. TEC backs up your settings before the first write and checks the keyboard after each one.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Mixed switches
+Choose the switch in each key from a list of 54, and enter spacers in 0.05 mm steps. *Custom firmware.*
+
+</td>
+<td valign="top">
+
+### Four profiles
+Switch them on the keyboard with a shortcut. Export and import them as files, and remap both layers, including Fn.
+
+</td>
+</tr>
+</table>
+
+| Switch selector | Remap |
+|:---:|:---:|
+| <img src="imagens/switches.png" alt="Switch selector, with a different switch per key"> | <img src="imagens/remapear.png" alt="Remap screen"> |
+
+### Akko firmware or custom firmware?
+
+| | Akko | Custom |
 |---|:---:|:---:|
 | Per-key actuation point and Rapid Trigger | ✅ | ✅ |
 | Top deadzone | ✅ | ✅ |
-| Bottom deadzone | Slow presses only | At any speed |
-| Four profiles, with export and import | ✅ | ✅ |
-| Remapping, including the Fn layer | ✅ | ✅ |
+| Four profiles, export and import | ✅ | ✅ |
+| Remapping, with the Fn layer | ✅ | ✅ |
 | Live key depth | ✅ | ✅ |
 | Guided calibration | ✅ | One press per key |
-| A different switch per key, with spacers | ❌ | ✅ (since 1.04) |
-| Lighting (RGB) | Still works, but the app cannot configure it | ❌ |
+| Bottom deadzone | Slow presses only | **At any speed** |
+| Continuous Rapid Trigger | ❌ | ✅ |
+| A different switch per key, with spacers | ❌ | ✅ |
+| Direct Trigger | ❌ | Experimental |
+| Lighting (RGB) | Works, but TEC cannot configure it | ❌ |
 | Windows key lock, WASD/arrows swap, mouse wheel | ✅ | ❌ |
 
-The app opens in English. To use it in Portuguese, go to **Settings > General settings**.
+## Direct Trigger
+
+> [!NOTE]
+> Experimental, off by default, and only on the custom firmware (1.06 or newer).
+
+Rapid Trigger only looks at **distance**. Direct Trigger also looks at **how fast your finger moves**. The idea comes from drumming: a direct drive pedal has no slack in the chain, and a drum trigger counts even a short stroke.
+
+| | Rapid Trigger | Direct Trigger |
+|---|---|---|
+| Reacts to | A fixed distance | Distance and finger speed |
+| Noise filter | Always the same | Gets lighter while the key moves |
+| Lowest sensitivity | 0.10 mm | 0.05 mm |
+| Double taps | – | The threshold rises after each tap, for about 8 ms |
+
+On a **simulated** keyboard, it released a key 2 to 3 ms earlier than Rapid Trigger. This has not been measured on a real keyboard yet.
+
+**To try it:** turn it on under **Settings > General settings > Experimental**, then enable it for the keys you want on the **Rapid Trigger** screen. Every press is still one press: it never adds or predicts a tap.
+
+<div align="center">
+<img src="imagens/rapid.png" width="820" alt="Rapid Trigger screen, with Continuous RT and Direct Trigger turned on for B, N and M">
+</div>
+
+## Get started
+
+1. Download `TEC-…-windows-x64.zip` from the **[latest release](https://github.com/sousalucasc/tac-utility/releases/latest)** and extract it.
+2. Close Akko Cloud Driver, including in the Windows tray.
+3. Open `tec.exe`. There is nothing to install.
+
+With no keyboard connected, TEC opens in demo mode, so you can look around first. It starts in English; Portuguese is under **Settings > General settings**.
+
+<details>
+<summary><b>Installing the custom firmware</b> (optional)</summary>
+
+<br>
+
+**Read the [risks](#risks) before you start.** Then:
+
+1. Export all four profiles, under **My profiles**. The app only restores the active one.
+2. Leave only one TAC75 HE connected, by cable, directly to the PC.
+3. Keep another keyboard or the mouse at hand. This keyboard stops typing while it is being flashed.
+4. Make sure the PC will not shut down or go to sleep.
+5. Go to **Settings > Firmware** and follow the steps. **Do not unplug the cable or close the app.**
+6. When it finishes, restore your settings from the backup and run the guided calibration.
+
+Already on the custom firmware? Updating keeps your settings, profiles and calibration.
+
+<div align="center">
+<img src="imagens/firmware.png" width="760" alt="Warning shown before flashing the firmware">
+</div>
+
+</details>
 
 <a name="riscos"></a>
 ## Risks
 
-### What is safe
+### Using the app
 
-- **Opening the app and looking around** writes nothing. With no keyboard connected, it opens in demo mode.
-- **Changing settings, profiles and keys** can be undone. Before the first write of each connection, the app saves a backup to `Documents\TAC75 Config\copias`. After writing, it reads everything back and, if something does not match, restores the previous values.
+| | |
+|---|---|
+| 🟢 **Looking around** | Writes nothing |
+| 🟢 **Changing settings, profiles and keys** | Can be undone. A backup goes to `Documents\TEC\copias`, and if a write does not match, the previous values come back |
+| 🟡 **Calibrating with the Akko firmware** | **Cannot be undone.** The old calibration is replaced. If the result is bad, calibrate again |
+| 🔴 **Installing the custom firmware** | Can brick the keyboard. See below |
 
-### ⚠️ Calibrating with the Akko firmware
-
-**This cannot be undone.** The old calibration is replaced, and the keyboard does not accept the old one back. If the result is bad, the only way out is to calibrate again.
-
-### 🛑 Installing the custom firmware
+### Installing the custom firmware
 
 | Risk | What it means |
 |---|---|
 | **Akko's firmware is erased** | This happens before the new one is sent, and the original cannot be backed up first |
-| **There is no way back to 5.03** | Akko does not publish it. The only possible way back is to the official 5.02 |
-| **Going back to 5.02 has not been tested by this project on a real keyboard** | Only on a simulated one. You also need to find the 5.02 file yourself: it belongs to Akko and is not included here |
-| **It has been tested on a single keyboard** | A TAC75 HE that was running 5.03. Another board revision may have its sensors in different places |
-| **It may require opening the keyboard** | A safety guard returns the keyboard to update mode if the firmware fails. It does not cover a fault that happens before the guard runs, right at power-on. In that case, only an SWD programmer helps |
-| **All four profiles are erased** | The app backs up and can restore **only the active profile**. Export the other three first, under My profiles |
+| **There is no way back to 5.03** | Akko does not publish it. The only way back is the official 5.02 |
+| **Going back to 5.02 was never tested on a real keyboard** | Only on a simulated one. You also have to find the 5.02 file yourself: it belongs to Akko and is not included here |
+| **It was tested on a single keyboard** | A TAC75 HE that was on 5.03. Another board revision may have its sensors in other places |
+| **You may have to open the keyboard** | A guard returns it to update mode if the firmware fails, but it cannot cover a fault that happens before the guard runs. Then only an SWD programmer helps |
+| **All four profiles are erased** | The app backs up and restores **only the active one** |
 | **Your warranty may not cover it** | This is unofficial firmware |
-| **Akko's software stops working** | The custom firmware only talks to this app |
+| **Akko's software stops working** | The custom firmware only talks to TEC |
 
-**Do not install it if:**
+> [!WARNING]
+> **Do not install it if** your keyboard is not an **Akko TAC75 HE** with USB `3151:502D` and ID `2782`, even if it looks the same; if it is your only keyboard; or if you cannot accept losing it.
 
-- your keyboard is not an **Akko TAC75 HE** with USB `3151:502D` and ID `2782`, even if it looks similar;
-- it is your only keyboard;
-- you cannot accept the chance of losing it.
-
-**Before installing:**
-
-1. Export all four profiles, under My profiles.
-2. Close Akko Cloud Driver, including in the Windows tray.
-3. Leave only one TAC75 HE connected, plugged directly into the PC by cable.
-4. Keep another keyboard at hand. This one stops typing while it is being flashed.
-5. Use a PC that will not shut down or go to sleep halfway through.
-
-**While flashing, do not unplug the cable and do not close the app.**
-
-**What the app does to reduce the risk:** it checks the position of the sensors before erasing, backs up the active profile, sends the firmware in blocks verified by the keyboard itself, and only approves the new firmware if the sensors match. This lowers the risk but does not remove it.
+**What TEC does to lower the risk:** it checks the sensors before erasing, backs up the active profile, sends the firmware in blocks that the keyboard verifies, and only approves it if the sensors match. This lowers the risk. It does not remove it.
 
 ### If something goes wrong
 
 | What happened | What to do |
 |---|---|
-| Flashing stopped halfway | The keyboard stays in update mode and does not type. Open the app and flash again |
-| It was flashed, but the keyboard does not respond | Unplug the cable and plug it back in, up to 4 times. It should return to update mode on its own |
+| Flashing stopped halfway | The keyboard stays in update mode and does not type. Open TEC and flash again |
+| It was flashed, but does not respond | Unplug the cable and plug it back in, up to 4 times. It should return to update mode on its own |
 | It does not show up in any mode | Only by opening the keyboard, with SWD. See [flashing and recovery](tac75-specs/05-gravacao-e-recuperacao.md) (in Portuguese) |
 
-**Never** write to the bootloader region (`0x08000000` to `0x08004FFF`) or erase the whole chip. Without the bootloader, there is no recovery over USB.
+**Never** write to the bootloader (`0x08000000` to `0x08004FFF`) or erase the whole chip. Without the bootloader, there is no recovery over USB.
 
-### During use
+## Good to know
 
-- **One program at a time.** Another program talking to the keyboard at the same time can mix up the replies and show wrong values.
-- **The millimeters are estimates.** The switch curves were not measured with instruments, and for 11 models even the travel is assumed.
-- **Changed a switch or a spacer?** Calibrate those keys again. Until then, their depth will be wrong.
-- **Very shallow actuation:** on the custom firmware, below about 0.2 mm (0.4 mm up to version 1.04) the key registers around that point because of the noise filter. At those values, a light touch already counts as a press.
-- **The executable is not signed.** Windows may show a SmartScreen warning. Only download it from the [releases page](https://github.com/sousalucasc/tac75-config/releases) and check the SHA-256.
+- **One program at a time.** Another program talking to the keyboard can mix up the replies.
+- **Millimeters are estimates.** The switch curves were not measured with instruments, and for 11 models even the travel is assumed.
+- **Changed a switch or a spacer?** Calibrate those keys again. Until then, their depth is wrong.
+- **Very shallow actuation:** on the custom firmware, anything below about 0.2 mm registers around that point because of the noise filter. At those values, a light touch counts as a press.
+- **SmartScreen:** the executable is not signed, so Windows may warn you. Only download it from the [releases page](https://github.com/sousalucasc/tac-utility/releases) and check the SHA-256.
+- **Coming from TAC75 Config?** It is the same app with a new name. TEC moves your profiles and backups to its own folder the first time it opens.
 
-**Use it at your own risk.** The project is provided as is, with no warranty of any kind.
-
-## Screens
-
-**Switch selector**, with a different one per key:
-
-![Switch selector](imagens/switches.png)
-
-| Remap | Warning before flashing the firmware |
-|---|---|
-| ![Remap](imagens/remapear.png) | ![Warning before flashing](imagens/firmware.png) |
-
-## Building
+## Build it yourself
 
 You need stable Rust and Visual Studio Build Tools, with C++ and the Windows SDK.
 
@@ -112,20 +194,21 @@ cd app
 cargo run --release -p tac75
 ```
 
-## Folders
-
-The documentation inside these folders is in Portuguese.
-
 | Folder | Contents |
 |---|---|
 | [`app/`](app/README.md) | The app, in Rust and GPUI |
-| [`firmware/`](firmware/README.md) | The custom firmware, its tests and how to build it |
-| [`tac75-specs/`](tac75-specs/) | What is known about the hardware and the protocol |
+| [`firmware/`](firmware/README.md) | The custom firmware, a virtual TAC75 that runs its tests, and how to build it |
+| [`tac75-specs/`](tac75-specs/) | What is known about the hardware and the USB protocol |
 
-## Licenses and credits
+The documentation inside these folders is in Portuguese.
 
-- **Firmware:** GPL-3.0, based on [libhmk](https://github.com/peppapighs/libhmk) and the [TAC75 port](https://github.com/Aliceria/libhmk-for-tac75).
-- **Nunito Sans font:** SIL Open Font License.
+## License and credits
+
+- **Firmware:** GPL-3.0, based on [libhmk](https://github.com/peppapighs/libhmk) and on the [TAC75 port](https://github.com/Aliceria/libhmk-for-tac75).
+- **Font:** Nunito Sans, under the SIL Open Font License.
 - **App:** no license chosen yet.
 
-Independent project, not affiliated with Akko or Wooting.
+<div align="center">
+<br>
+<sub>Independent project, not affiliated with Akko or Wooting. Provided as is, with no warranty. <b>Use it at your own risk.</b></sub>
+</div>

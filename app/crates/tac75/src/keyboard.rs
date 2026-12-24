@@ -6,6 +6,7 @@ use model::{layout, Binding, KEYS};
 use crate::{
     drawing::switch_top,
     lang::{name, tr, trf},
+    motion::Moving,
     studio::{Calibration, Page, Studio},
     theme as t,
     widgets::{mm, text},
@@ -65,14 +66,20 @@ impl Studio {
         let faded = remapping && bound == Binding::NONE;
         let size = if caption.chars().count() as f32 > 6. * key.w { 8. } else { 11. };
         let calibrated = matches!(&self.calibration, Calibration::Bottom(done) if done[index] >= self.presses_needed());
-        let fill = match self.page {
+        let fill_in = |page: Page| match page {
             Page::Quick => rainbow(key.x),
             Page::Actuation => t::key_value(),
             Page::Calibration if calibrated => t::success().opacity(0.45),
             Page::Remap if self.is_remapped(self.layer, index) => t::key_value(),
             _ => t::key_fill(),
         };
-        let border = if selected { t::accent() } else { t::key_border() };
+        let chosen = self.motion.ease(Moving::Key(index), selected as u8 as f32);
+        let fill = t::mix(fill_in(self.came_from), fill_in(self.page), self.motion.ease(Moving::Page, 1.));
+        // Nas cores vivas, a borda não basta para ver a seleção.
+        let dimmed = self.page == Page::Quick && self.has_selection();
+        let dim = self.motion.ease(Moving::Dim, dimmed as u8 as f32) * (1. - chosen);
+        let fill = t::mix(fill, t::key_fill(), 0.72 * dim);
+        let border = t::mix(t::key_border(), t::accent(), chosen);
         let settings = &self.profile.settings.keys[index];
         let depth = self.keyboard_data().map_or(0., |k| k.depths[index] as f32 / self.travel_of(index) as f32).min(1.);
         let badge = match self.page {
@@ -101,7 +108,7 @@ impl Studio {
             .rounded(px(3.6))
             .border_1()
             .border_color(border)
-            .bg(if selected && self.page == Page::Switches { t::key_value() } else { fill })
+            .bg(if self.page == Page::Switches { t::mix(fill, t::key_value(), chosen) } else { fill })
             .text_color(t::text_strong())
             .cursor_pointer()
             .hover(|s| s.border_color(t::accent().opacity(0.6)))

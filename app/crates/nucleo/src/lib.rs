@@ -50,10 +50,45 @@ extern "C" {
     fn switch_depth(switch: *const c_void, spacer: u8, calibration: Calibration, reading: u16) -> u16;
     fn key_shown(config: *const Config, depth: u16, travel: u16) -> u16;
     fn key_update(state: *mut State, config: *const Config, depth: u16, travel: u16) -> bool;
+    fn direct_filter(direct: *mut Direct, reading: u16, resting: bool) -> u16;
+    fn direct_margin(direct: *const Direct) -> u16;
+    fn key_update_direct(
+        state: *mut State,
+        direct: *mut Direct,
+        config: *const Config,
+        depth: u16,
+        travel: u16,
+        margin: u16,
+    ) -> bool;
     fn key_config_valid(config: *const Config, travel: u16) -> bool;
     fn bottom_start(b: *mut BottomCalibration, rest: u16, floor: u16, minimum: u16, noise: u16, hold: u16);
     fn bottom_feed(b: *mut BottomCalibration, reading: u16) -> bool;
     fn bottom_result(b: *const BottomCalibration) -> u16;
+}
+
+/// Filtro e rastro do Direct Trigger.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Direct {
+    last: [u16; 2],
+    value: u32,
+    trail: u32,
+    noise: u16,
+    mask: u8,
+    started: bool,
+    depth: u16,
+}
+
+impl Direct {
+    pub fn filter(&mut self, reading: u16, resting: bool) -> u16 {
+        // SAFETY: referência válida, com o mesmo formato da struct em C.
+        unsafe { direct_filter(self, reading, resting) }
+    }
+
+    pub fn margin(&self) -> u16 {
+        // SAFETY: referência válida; a função só lê.
+        unsafe { direct_margin(self) }
+    }
 }
 
 /// Um switch da tabela, com ou sem espaçador.
@@ -99,6 +134,18 @@ impl State {
     pub fn update(&mut self, config: &Config, depth: u16, travel: u16) -> bool {
         // SAFETY: referências válidas, com o mesmo formato das structs em C.
         unsafe { key_update(self, config, depth, travel) }
+    }
+
+    pub fn update_direct(
+        &mut self,
+        direct: &mut Direct,
+        config: &Config,
+        depth: u16,
+        travel: u16,
+        margin: u16,
+    ) -> bool {
+        // SAFETY: idem.
+        unsafe { key_update_direct(self, direct, config, depth, travel, margin) }
     }
 }
 

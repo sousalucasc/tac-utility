@@ -142,8 +142,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("Refazer (Ctrl+Y)", "Redo (Ctrl+Y)"),
     ("Selecionar todas as teclas", "Select all keys"),
     ("Descartar seleção", "Clear selection"),
-    ("{} chega na etapa {}", "{} is coming in stage {}"),
-    ("Esta tela ainda não existe.", "This screen does not exist yet."),
+    ("BREVE", "SOON"),
+    ("Esta tela ainda não está pronta.", "This screen is not ready yet."),
 
     // Situação
     ("Gravando", "Writing"),
@@ -212,6 +212,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("TECLA {}", "KEY {}"),
     ("Ponto mais fundo: {} mm", "Deepest point: {} mm"),
     ("Amarelo: atuação", "Yellow: actuation"),
+    ("Atuação", "Actuation"),
     ("Vermelho: deadzones", "Red: deadzones"),
     ("ACIONADA", "PRESSED"),
     ("SOLTA", "RELEASED"),
@@ -234,9 +235,11 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("SENSIBILIDADE", "SENSITIVITY"),
     ("ALTA", "HIGH"),
     ("BAIXA", "LOW"),
-    ("Rapid Trigger Contínuo", "Continuous RT"),
+    ("RT Contínuo", "Continuous RT"),
     ("Ligado, o Rapid Trigger só termina quando a tecla é solta por completo. Desligado, termina no ponto de atuação.", "When on, Rapid Trigger only ends when the key is fully released. When off, it ends at the actuation point."),
-    ("Útil para toques rápidos e repetidos sem se preocupar com o ponto de atuação.", "Useful for fast repeated taps without worrying about the actuation point."),
+    ("Usa um filtro mais leve e mede o ruído de cada tecla. A sensibilidade pode descer até 0,05 mm.", "Uses a lighter filter and measures each key's noise. Sensitivity can go down to 0.05 mm."),
+    ("Sem folga, como um pedal direct drive: acompanha a velocidade do dedo e conta toques mais curtos.", "No slack, like a direct drive pedal: it follows your finger speed and counts shorter strokes."),
+    ("Precisa do firmware 1.06. Atualize na tela Firmware.", "Needs firmware 1.06. Update on the Firmware screen."),
     ("O firmware original não tem esta opção. Ela chega com o firmware novo.", "The original firmware does not have this option. It comes with the custom firmware."),
 
     // Configurações gerais
@@ -260,6 +263,8 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("Antitoque acidental", "Anti-mistouch"),
     ("Estabilidade do RT", "RT stability"),
     ("Próprio", "Custom"),
+    ("Aparece na tela Rapid Trigger.", "Shown on the Rapid Trigger screen."),
+    ("Ainda em teste. Ao desligar, as teclas deste perfil que usam o Direct Trigger voltam ao Rapid Trigger.", "Still being tested. When you turn it off, keys in this profile that use Direct Trigger go back to Rapid Trigger."),
     ("Vale só para este app. O teclado não muda.", "Only affects this app. The keyboard does not change."),
 
     // Perfis

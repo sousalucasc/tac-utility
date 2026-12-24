@@ -630,6 +630,41 @@ fn copia_antiga_sem_mapas_ainda_serve() {
 }
 
 #[test]
+fn direct_trigger_vai_para_o_arquivo_e_sai_em_firmware_antigo() {
+    let folder = Folder::new("direct");
+    let mut settings = Settings::default();
+    let d = key("D");
+    settings.keys[d] = KeySettings { rapid_trigger: true, direct: true, press: 50, release: 50, ..Default::default() };
+    let file = backup::export(&folder.0, "direct", &settings, true).unwrap();
+    let read = backup::load(&file.path, None).unwrap().settings;
+    assert_eq!((read.keys[d].direct, read.keys[d].press), (true, 50));
+
+    let mut now = Snapshot::example_own(Settings::default());
+    assert!(now.has_direct() && now.accept(*read.clone()).keys[d].direct);
+    now.version = 0x0105;
+    let old = now.accept(*read.clone()).keys[d];
+    assert!(old.rapid_trigger && !old.direct && old.press == 100, "{old:?}");
+    assert!(!Snapshot::example(Settings::default()).accept(*read).keys[d].direct);
+}
+
+#[test]
+fn a_pasta_do_nome_antigo_vem_junto() {
+    let documents = Folder::new("nome");
+    let (old, new) = (documents.0.join("TAC75 Config"), documents.0.join("TEC"));
+    assert_eq!(backup::dir_in(&documents.0), new, "quem nunca usou começa na nova");
+    std::fs::create_dir_all(old.join("copias")).unwrap();
+    std::fs::write(old.join("copias/a.csv"), "x").unwrap();
+    assert_eq!(backup::dir_in(&documents.0), old, "se não der para mover, vale a antiga");
+    backup::move_dir_in(&documents.0);
+    assert_eq!(backup::dir_in(&documents.0), new);
+    assert_eq!(std::fs::read_to_string(new.join("copias/a.csv")).unwrap(), "x");
+    // Um app antigo aberto depois recria a dele. Nada é escrito por cima.
+    std::fs::create_dir_all(&old).unwrap();
+    backup::move_dir_in(&documents.0);
+    assert!(old.exists() && new.join("copias/a.csv").exists());
+}
+
+#[test]
 fn exporta_com_nome_seguro() {
     let folder = Folder::new("exporta");
     let mut settings = Settings::default();

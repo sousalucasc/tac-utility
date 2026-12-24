@@ -5,6 +5,7 @@ mod firmware;
 mod icons;
 mod keyboard;
 mod lang;
+mod motion;
 mod profiles;
 mod remap;
 mod screens;
@@ -28,7 +29,10 @@ const FONTS: [&[u8]; 3] = [
 
 fn main() {
     #[cfg(not(feature = "captura"))]
-    lang::start(device::backup::app_dir().join("idioma.txt"));
+    {
+        device::backup::move_old_dir();
+        lang::start(device::backup::app_dir().join("idioma.txt"));
+    }
     // As capturas não dependem do que está escolhido neste computador.
     #[cfg(feature = "captura")]
     if let Some(lang) = std::env::var("TAC75_IDIOMA").ok().and_then(|code| lang::Lang::from_code(&code)) {
@@ -41,7 +45,7 @@ fn main() {
         }
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(900.)), cx))),
-            window_min_size: Some(size(px(1240.), px(760.))),
+            window_min_size: Some(size(px(1360.), px(760.))),
             titlebar: Some(TitlebarOptions { title: Some(theme::APP_NAME.into()), ..Default::default() }),
             // As capturas não aparecem nem tiram o foco de quem está usando o PC.
             show: !cfg!(feature = "captura"),

@@ -54,6 +54,12 @@ static uint16_t matrix_bottom_out_value(uint8_t key, uint16_t rest_value) {
       ADC_MAX_VALUE);
 }
 
+uint16_t matrix_raw_reading(uint8_t key) { return matrix_analog_read(key); }
+
+// Direct Trigger: só as teclas nesse modo usam
+static direct_t directs[NUM_KEYS];
+static uint8_t direct_seen[NUM_KEYS];
+
 // Bitmap for tracking which keys have Rapid Trigger disabled
 static bitmap_t rapid_trigger_disabled[] = MAKE_BITMAP(NUM_KEYS);
 
@@ -77,6 +83,7 @@ void matrix_recalibrate(bool reset_bottom_out_threshold) {
     key_matrix[i].moving = false;
     key_matrix[i].trigger = (trigger_state_t){0};
     key_matrix[i].is_pressed = false;
+    directs[i].started = false;
   }
 
   // We only calibrate the rest value. The bottom-out value will be updated
@@ -348,7 +355,7 @@ static const trigger_config_t *matrix_config(const actuation_t *actuation) {
 
 bool matrix_actuation_valid(const actuation_t *actuation) {
   // Os bytes são conferidos antes de serem lidos como `bool`.
-  if (actuation->switch_type >= SWITCH_COUNT || actuation->rapid_trigger > 1 ||
+  if (actuation->switch_type >= SWITCH_COUNT || actuation->rapid_trigger >= TRIGGER_COUNT ||
       actuation->continuous > 1 || matrix_spacer(actuation) != actuation->spacer)
     return false;
   // Cópia: no pacote do USB, o endereço pode ser ímpar.
@@ -385,6 +392,47 @@ static int32_t matrix_common_noise(void) {
   return M_MAX(-COMMON_MAX, M_MIN(sum / count, COMMON_MAX));
 }
 
+// Média do que as teclas soltas saíram do repouso, sem filtro. Falso se houver
+// poucas para confiar.
+static bool matrix_raw_noise(uint32_t from, uint32_t to, int32_t least, int32_t *noise) {
+  int32_t sum = 0;
+  int32_t count = 0;
+  for (uint32_t i = from; i < to; i++) {
+    const int32_t reading = matrix_analog_read((uint8_t)i);
+    const int32_t offset = reading - key_matrix[i].adc_rest_value;
+    if (!key_matrix[i].moving && reading < EMPTY_READING && offset >= -2 * COMMON_MAX &&
+        offset <= 2 * COMMON_MAX) {
+      sum += offset;
+      count++;
+    }
+  }
+  if (count < least)
+    return false;
+  *noise = sum / count;
+  return true;
+}
+
+// Teclas soltas na linha para confiar nela
+#define ROW_MIN_KEYS 6
+
+// Leitura sem filtro e sem o ruído comum. As teclas de uma linha são lidas no
+// mesmo instante, então o ruído delas é o desta também.
+static uint16_t matrix_direct_reading(uint8_t key) {
+  const uint32_t row = (uint32_t)(key / ADC_NUM_MUX_INPUTS * ADC_NUM_MUX_INPUTS);
+  int32_t reading, noise;
+  uint8_t sequence;
+  do {
+    // Se chegar uma leitura nova no meio da conta, faz de novo.
+    sequence = analog_sequence(key);
+    reading = matrix_analog_read(key);
+    if (!matrix_raw_noise(row, row + ADC_NUM_MUX_INPUTS, ROW_MIN_KEYS, &noise) &&
+        !matrix_raw_noise(0, NUM_KEYS, COMMON_MIN_KEYS, &noise))
+      noise = 0;
+  } while (sequence != analog_sequence(key));
+  direct_seen[key] = sequence;
+  return (uint16_t)M_MAX(0, reading - noise);
+}
+
 // Fundo em uso. Tirar um espaçador deixa o fundo antigo raso demais: até calibrar
 // de novo, vale o de fábrica, para a tecla não ficar muda.
 static uint16_t matrix_bottom(const actuation_t *actuation, const key_state_t *key) {
@@ -416,17 +464,35 @@ void matrix_scan(void) {
       key->moving = true;
     else if (reading <= rest + NOISE_GATE_OFF)
       key->moving = false;
-    const uint16_t depth =
-        key->moving ? key_depth(&curves[sw->curve], sw, spacer,
-                                (key_calibration_t){rest, matrix_bottom(actuation, key)},
-                                reading)
-                    : 0;
+    const curve_t *curve = &curves[sw->curve];
+    const key_calibration_t calibration = {rest, matrix_bottom(actuation, key)};
     const trigger_config_t *config = matrix_config(actuation);
     trigger_config_t fixed;
     if (bitmap_get(rapid_trigger_disabled, (uint8_t)i)) {
       fixed = *config;
       fixed.rapid_trigger = false;
       config = &fixed;
+    }
+
+    direct_t *const direct = &directs[i];
+    uint16_t depth;
+    if (config->rapid_trigger != TRIGGER_DIRECT) {
+      direct->started = false;
+      depth = key->moving ? key_depth(curve, sw, spacer, calibration, reading) : 0;
+      key_update(&key->trigger, config, depth, travel);
+    } else if (!direct->started || direct_seen[i] != analog_sequence((uint8_t)i)) {
+      const uint16_t fast = direct_filter(direct, matrix_direct_reading((uint8_t)i),
+                                          !key->moving);
+      if (fast > rest + NOISE_GATE_ON)
+        key->moving = true;
+      depth = key->moving ? key_depth(curve, sw, spacer, calibration, fast) : 0;
+      const uint16_t noisy = key_depth(curve, sw, spacer, calibration,
+                                       (uint16_t)(fast + direct_margin(direct)));
+      key_update_direct(&key->trigger, direct, config, depth, travel,
+                        noisy > depth ? (uint16_t)(noisy - depth) : 0);
+      direct->depth = depth;
+    } else {
+      depth = direct->depth;
     }
 
     // O valor mostrado só muda quando a tecla anda mais que o ruído. O acionamento
@@ -436,7 +502,7 @@ void matrix_scan(void) {
     if (change >= SHOWN_STEP || shown == 0 || shown == travel)
       key->depth = shown;
     key->distance = (uint8_t)((uint32_t)shown * 255 / travel);
-    key->is_pressed = key_update(&key->trigger, config, depth, travel) && !calibrating &&
+    key->is_pressed = key_is_down(&key->trigger) && !calibrating &&
                       (!(rest_starting || rest_resettling) ||
                        key->adc_filtered > key->adc_rest_value + REST_START_PRESS);
   }

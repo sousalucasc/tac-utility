@@ -9,15 +9,22 @@ use crate::{
     drawing::switch_side,
     icons::Icon,
     lang::{self, name, tr, trf, Lang},
-    studio::{explain, version, Calibration, Field, Keyboard, Moving, Page, Studio, COUNT},
+    motion::Moving,
+    studio::{explain, version, Calibration, Field, Keyboard, Page, Studio, COUNT},
     theme as t,
-    widgets::{button, card, card_title, fact, heading, label, mm, notice, text, toggle, Tone},
+    widgets::{button, card, card_title, fact, heading, label, mm, notice, text, Tone},
 };
 
 const ACTUATION_HELP: &str = "Distância que a tecla precisa descer para ser acionada.";
 const RAPID_HELP: &str =
     "A tecla solta e volta a acionar conforme muda de direção, sem esperar passar por um ponto fixo.";
+const CONTINUOUS_HELP: &str =
+    "Ligado, o Rapid Trigger só termina quando a tecla é solta por completo. Desligado, termina no ponto de atuação.";
 const SPLIT_HELP: &str = "Usa uma sensibilidade para apertar e outra para soltar.";
+const EXPERIMENTAL_HELP: &str =
+    "Ainda em teste. Ao desligar, as teclas deste perfil que usam o Direct Trigger voltam ao Rapid Trigger.";
+const DIRECT_HELP: &str =
+    "Usa um filtro mais leve e mede o ruído de cada tecla. A sensibilidade pode descer até 0,05 mm.";
 const DEADZONE_HELP: &str = "Faixas no começo e no fim do curso em que pequenos movimentos são ignorados.";
 
 fn row() -> Div {
@@ -59,17 +66,19 @@ impl Studio {
                         .child(self.actuation_control(enabled, cx)),
                 ),
             )
+            .child(self.deadzones(cx))
             .child(
                 self.selectable(
                     column()
                         .child(card_title("Rapid Trigger", Some(tr(RAPID_HELP)), Some(self.rapid_toggle(cx))))
-                        .child(paragraph(tr(
-                            "Aciona e solta a tecla pela intenção do movimento, e não por um ponto fixo.",
-                        )))
+                        .child(
+                            option(tr("RT Contínuo"), tr(CONTINUOUS_HELP), self.continuous_switch(cx))
+                                .mt(px(4.))
+                                .mb(px(12.)),
+                        )
                         .child(self.sensitivity(cx)),
                 ),
             )
-            .child(self.deadzones(cx))
     }
 
     fn actuation(&self, cx: &mut Context<Self>) -> Div {
@@ -99,8 +108,8 @@ impl Studio {
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .child(self.slider(field, 150., enabled, cx))
+                    .gap(px(16.))
+                    .child(self.slider(field, 60., enabled, cx))
                     .child(self.number(field, enabled, cx)),
             )
         };
@@ -161,7 +170,7 @@ impl Studio {
             return body.child(paragraph(tr("Aperte uma tecla no teclado para ver até onde ela desce.")));
         };
         let depth = keyboard.depths[index];
-        let shown = self.glide(Moving::Live, depth as f32).round() as u16;
+        let shown = self.motion.follow(Moving::Live, depth as f32).round() as u16;
         let steps = match self.is_own() {
             true => tr("Dentro da folga do fundo, a tecla marca o curso inteiro."),
             false => tr("O teclado envia a profundidade em passos de cerca de 0,10 mm."),
@@ -193,7 +202,7 @@ impl Studio {
             let reason = self.problem.map_or(tr("Procurando o teclado."), explain);
             return row()
                 .child(card().child(card_title(tr("Teclado"), None, None)).child(paragraph(reason)))
-                .child(language_card(cx));
+                .child(self.app_options(cx));
         };
 
         let same = |b: &device::Backup| b.settings.same_as(&self.profile.settings);
@@ -256,14 +265,14 @@ impl Studio {
                         Firmware::Own { .. } => {
                             let continuous =
                                 snapshot.settings.keys.iter().filter(|k| k.rapid_trigger && k.continuous).count();
-                            el.child(fact(tr("Rapid Trigger Contínuo"), trf("{} de {}", &[&continuous, &COUNT])))
+                            el.child(fact(tr("RT Contínuo"), trf("{} de {}", &[&continuous, &COUNT])))
                                 .child(fact("Switch", self.switch_name()))
                         }
                     })
                     .child(div().flex_1())
                     .child(notice(self.deadzone_warning())),
             )
-            .child(language_card(cx))
+            .child(self.app_options(cx))
     }
 
     fn simulation(&self, cx: &mut Context<Self>) -> Div {
@@ -296,8 +305,6 @@ impl Studio {
     fn rapid(&self, cx: &mut Context<Self>) -> Div {
         let active = self.profile.settings.keys.iter().filter(|k| k.rapid_trigger).count();
         let on = self.rapid_on();
-        let live = on && !self.is_akko() && self.can_edit();
-        let continuous = self.common(|k| k.continuous) == Some(true);
         row()
             .child(self.selectable(
                 column()
@@ -317,27 +324,65 @@ impl Studio {
                     .child(card_title(tr("Sensibilidade"), Some(tr("Quanto menor a distância, mais cedo a tecla reage.")), None))
                     .child(self.sensitivity(cx)),
             ))
-            .child(self.selectable(
+            .child(if self.shows_direct() {
+                let half = |card: Div| card.h(px(172.)).flex_none();
                 column()
-                    .when(!on && self.has_selection(), |el| el.opacity(0.5))
-                    .child(card_title(
-                        tr("Rapid Trigger Contínuo"),
-                        None,
-                        Some(toggle("continuo", continuous, live, !live).when(live, |el| {
-                            el.on_click(cx.listener(move |this, _, _, cx| {
-                                this.change_selected(|k| k.continuous = !continuous);
-                                cx.notify();
-                            }))
-                        })),
-                    ))
-                    .child(paragraph(tr("Ligado, o Rapid Trigger só termina quando a tecla é solta por completo. Desligado, termina no ponto de atuação.")))
-                    .child(div().flex_1())
-                    .child(notice(if !self.is_akko() {
-                            tr("Útil para toques rápidos e repetidos sem se preocupar com o ponto de atuação.")
-                        } else {
-                            tr("O firmware original não tem esta opção. Ela chega com o firmware novo.")
-                        })),
-            ))
+                    .flex_1()
+                    .gap(px(16.))
+                    .child(half(self.continuous(on, cx)))
+                    .child(half(self.direct_trigger(on, cx)))
+            } else {
+                self.continuous(on, cx)
+            })
+    }
+
+    /// Cartão com um interruptor que só vale com o Rapid Trigger ligado.
+    fn rapid_option(&self, on: bool, title: Div, about: &'static str) -> Div {
+        self.selectable(
+            column()
+                .when(!on && self.has_selection(), |el| el.opacity(0.5))
+                .child(title)
+                .child(paragraph(about).mb(px(0.))),
+        )
+    }
+
+    fn continuous_switch(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let live = self.rapid_on() && !self.is_akko() && self.can_edit();
+        let continuous = self.common(|k| k.continuous) == Some(true);
+        self.switch("continuo", continuous, live, !live).debug_selector(|| "continuo".into()).when(live, |el| {
+            el.on_click(cx.listener(move |this, _, _, cx| {
+                this.change_selected(|k| k.continuous = !continuous);
+                cx.notify();
+            }))
+        })
+    }
+
+    fn continuous(&self, on: bool, cx: &mut Context<Self>) -> Div {
+        let about = if self.is_akko() {
+            tr("O firmware original não tem esta opção. Ela chega com o firmware novo.")
+        } else {
+            tr(CONTINUOUS_HELP)
+        };
+        self.rapid_option(on, card_title(tr("RT Contínuo"), None, Some(self.continuous_switch(cx))), about)
+    }
+
+    fn direct_trigger(&self, on: bool, cx: &mut Context<Self>) -> Div {
+        let live = on && self.has_direct() && self.can_edit();
+        let direct = self.common(|k| k.direct) == Some(true);
+        let switch = self.switch("direct", direct, live, !live).debug_selector(|| "direct".into()).when(live, |el| {
+            el.on_click(cx.listener(move |this, _, _, cx| {
+                this.change_selected(|k| k.direct = !direct);
+                cx.notify();
+            }))
+        });
+        let about = if self.is_akko() {
+            tr("O firmware original não tem esta opção. Ela chega com o firmware novo.")
+        } else if !self.has_direct() {
+            tr("Precisa do firmware 1.06. Atualize na tela Firmware.")
+        } else {
+            tr("Sem folga, como um pedal direct drive: acompanha a velocidade do dedo e conta toques mais curtos.")
+        };
+        self.rapid_option(on, card_title("Direct Trigger", Some(tr(DIRECT_HELP)), Some(switch)), about)
     }
 
     fn switch_name(&self) -> String {
@@ -501,13 +546,17 @@ impl Studio {
         let (key, depth) = self.feedback();
         let travel = key.travel() as f32;
         let share = |um: f32| (um / travel).clamp(0., 1.);
-        let shown = self.glide(Moving::Depth, depth as f32);
+        let shown = self.motion.follow(Moving::Depth, depth as f32);
         let deep = share(shown);
         let active = depth > 0 && depth >= key.actuation;
+        let zone = |field: Field, um: u16| {
+            let shown = self.motion.follow(Moving::Zone(field), um as f32);
+            div().absolute().left_0().w_full().h(relative(share(shown))).bg(t::danger().opacity(0.7))
+        };
         let bar = div()
             .relative()
             .flex_none()
-            .w(px(76.))
+            .w(px(82.))
             .h(px(HEIGHT))
             .child(
                 div()
@@ -527,7 +576,9 @@ impl Studio {
                     .border_color(t::overlay_strong())
                     .bg(t::sunken())
                     .overflow_hidden()
-                    .child(div().w_full().h(relative(deep)).bg(if active { t::accent() } else { t::text_muted() })),
+                    .child(div().w_full().h(relative(deep)).bg(if active { t::accent() } else { t::text_muted() }))
+                    .child(zone(Field::TopDeadzone, key.top_deadzone).top_0())
+                    .child(zone(Field::BottomDeadzone, key.bottom_deadzone).bottom_0()),
             )
             .child(
                 div()
@@ -555,7 +606,7 @@ impl Studio {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(4.))
                     .child(switch_side(deep))
                     .child(bar)
                     .child(self.slider(Field::Actuation, HEIGHT, enabled, cx))
@@ -563,6 +614,15 @@ impl Studio {
             )
             .child(text(tr("FEEDBACK VISUAL"), 13.).mt(px(18.)).font_weight(t::BOLD))
             .child(text(hint, 13.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(px(14.))
+                    .mt(px(10.))
+                    .child(legend(t::accent(), tr("Atuação")))
+                    .child(legend(t::danger(), "Deadzones")),
+            )
     }
 
     fn rapid_on(&self) -> bool {
@@ -571,7 +631,7 @@ impl Studio {
 
     fn rapid_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (on, enabled) = (self.rapid_on(), self.selection_editable());
-        toggle("rapid", on, enabled, !self.has_selection()).when(enabled, |el| {
+        self.switch("rapid", on, enabled, !self.has_selection()).when(enabled, |el| {
             el.on_click(cx.listener(move |this, _, _, cx| {
                 this.change_selected(|k| k.set_rapid_trigger(!on));
                 cx.notify();
@@ -582,53 +642,73 @@ impl Studio {
     fn sensitivity(&self, cx: &mut Context<Self>) -> Div {
         let on = self.rapid_on() && self.can_edit();
         let split = self.common(|k| k.split) == Some(true);
-        let line = |name: &'static str, field: Field, cx: &mut Context<Self>| {
+        let line = |name: &'static str, field: Field, scale: bool, cx: &mut Context<Self>| {
+            let tag = |name| text(name, 11.).px(px(5.)).rounded(px(4.)).bg(t::overlay()).font_weight(t::BOLD);
+            let track = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().flex().items_center().h(px(32.)).child(self.slider(field, 60., on, cx)));
             div().flex().flex_col().gap(px(6.)).mt(px(10.)).child(label(name)).child(
                 div()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(self.slider(field, 150., on, cx))
+                    .items_start()
+                    .gap(px(16.))
+                    .child(track.when(scale, |el| {
+                        el.child(div().flex().justify_between().child(tag(tr("ALTA"))).child(tag(tr("BAIXA"))))
+                    }))
                     .child(self.number(field, on, cx)),
             )
         };
-        div()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(text(tr("Separar apertar e soltar"), 14.).font_weight(t::SEMIBOLD))
-                            .child(crate::widgets::help_icon("separar", tr(SPLIT_HELP))),
-                    )
-                    .child(toggle("separar", split, on, !self.rapid_on()).when(on, |el| {
-                        el.on_click(cx.listener(move |this, _, _, cx| {
-                            this.change_selected(|k| k.split = !split);
-                            cx.notify();
-                        }))
-                    })),
-            )
-            .map(|el| {
-                if split {
-                    el.child(line(tr("APERTAR"), Field::Press, cx)).child(line(tr("SOLTAR"), Field::Release, cx))
-                } else {
-                    el.child(line(tr("SENSIBILIDADE"), Field::Press, cx))
-                }
-            })
-            .child(
-                div().flex().justify_between().w(px(150.)).mt(px(4.)).children(
-                    [tr("ALTA"), tr("BAIXA")]
-                        .map(|name| text(name, 11.).px(px(5.)).rounded(px(4.)).bg(t::overlay()).font_weight(t::BOLD)),
-                ),
-            )
+        let separate = self.switch("separar", split, on, !self.rapid_on()).when(on, |el| {
+            el.on_click(cx.listener(move |this, _, _, cx| {
+                this.change_selected(|k| k.split = !split);
+                cx.notify();
+            }))
+        });
+        div().flex().flex_col().child(option(tr("Separar apertar e soltar"), tr(SPLIT_HELP), separate)).map(|el| {
+            if split {
+                el.child(line(tr("APERTAR"), Field::Press, false, cx)).child(line(
+                    tr("SOLTAR"),
+                    Field::Release,
+                    true,
+                    cx,
+                ))
+            } else {
+                el.child(line(tr("SENSIBILIDADE"), Field::Press, true, cx))
+            }
+        })
     }
+}
+
+/// Uma cor do visualizador e o que ela mostra.
+fn legend(color: gpui::Hsla, name: &'static str) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(div().size(px(8.)).rounded(px(2.)).bg(color))
+        .child(text(name, 12.).text_color(t::text_muted()))
+}
+
+/// Linha com nome, ajuda e interruptor.
+fn option(name: &'static str, help: &'static str, switch: Stateful<Div>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap(px(6.))
+                .child(text(name, 14.).font_weight(t::SEMIBOLD).min_w_0())
+                .child(crate::widgets::help_icon(name, help).flex_none()),
+        )
+        .child(switch)
 }
 
 fn step(number: u8, name: &'static str) -> Div {
@@ -650,6 +730,41 @@ fn step(number: u8, name: &'static str) -> Div {
         .child(text(name, 14.))
 }
 
+impl Studio {
+    /// O que vale para o app, e não para o teclado.
+    fn app_options(&self, cx: &mut Context<Self>) -> Div {
+        column()
+            .flex_none()
+            .w(px(240.))
+            .gap(px(16.))
+            .child(language_card(cx).h(px(184.)))
+            .child(self.experimental_card(cx).h(px(160.)))
+    }
+
+    fn experimental_card(&self, cx: &mut Context<Self>) -> Div {
+        let on = self.is_experimental();
+        let switch = self.switch("experimental", on, true, false).debug_selector(|| "experimental".into()).on_click(
+            cx.listener(move |this, _, _, cx| {
+                this.set_experimental(!on);
+                cx.notify();
+            }),
+        );
+        card()
+            .flex_none()
+            .child(card_title("Experimental", Some(tr(EXPERIMENTAL_HELP)), None))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .mb(px(8.))
+                    .child(text("Direct Trigger", 14.).font_weight(t::SEMIBOLD))
+                    .child(switch),
+            )
+            .child(text(tr("Aparece na tela Rapid Trigger."), 13.).text_color(t::text_muted()))
+    }
+}
+
 /// Troca o idioma do app. O título vem nos dois, para quem caiu no errado.
 fn language_card(cx: &mut Context<Studio>) -> Div {
     let options = Lang::ALL.map(|lang| {
@@ -663,19 +778,17 @@ fn language_card(cx: &mut Context<Studio>) -> Div {
     });
     card()
         .flex_none()
-        .w(px(240.))
         .child(card_title("Language / Idioma", None, None))
         .child(paragraph(tr("Vale só para este app. O teclado não muda.")))
         .child(div().flex().gap(px(8.)).children(options))
 }
 
 fn planned(page: Page) -> Div {
-    let step = page.planned().unwrap_or_default();
     row().child(
         card()
             .items_center()
             .justify_center()
-            .child(heading(trf("{} chega na etapa {}", &[&page.title(), &step]), 20.))
-            .child(text(tr("Esta tela ainda não existe."), 14.).mt(px(8.))),
+            .child(heading(page.title(), 20.))
+            .child(text(tr("Esta tela ainda não está pronta."), 14.).mt(px(8.)).text_color(t::text_muted())),
     )
 }

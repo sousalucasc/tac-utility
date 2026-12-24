@@ -121,6 +121,9 @@ void matrix_scan(void);
  */
 void matrix_disable_rapid_trigger(uint8_t key, bool disable);
 
+// Última leitura do sensor, sem filtro. Cresce ao apertar.
+uint16_t matrix_raw_reading(uint8_t key);
+
 // Calibração guiada do fundo. Enquanto dura, nenhuma tecla é enviada.
 void matrix_calibration_start(void);
 bool matrix_is_calibrating(void);
