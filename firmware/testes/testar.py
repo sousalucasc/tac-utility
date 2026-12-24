@@ -489,6 +489,100 @@ def test_tecla_segurada_ao_ligar():
     assert [on for on, _ in board.keys_sent] == [True, False]
 
 
+def test_aciona_no_comeco_do_curso():
+    """Com 0,10 mm, um aperto bem devagar aciona antes de 0,25 mm, e solta."""
+    board = ready(boot(new_flash()))
+    sensitive(board)
+    late(board)
+    m = KEYS["M"]
+    for unit in range(1, 40):
+        board.adc[m] = REST + unit
+        board.ticks(12)
+        _, _, _, depth, pressed = key_state(board, m)
+        if pressed:
+            break
+    assert pressed and depth <= 250, (unit, depth)
+    move(board, m, REST, 5)
+    board.ticks(40)
+    assert [on for on, _ in board.keys_sent] == [True, False], board.keys_sent
+
+
+def test_pico_curto_nao_aciona():
+    """Três vezes o maior pico medido em uma tecla só. Não dura o bastante."""
+    board = ready(boot(new_flash()))
+    sensitive(board)
+    late(board)
+    m = KEYS["M"]
+    for i in range(40):
+        board.adc[m] = REST + 20
+        board.tick()
+        board.adc[m] = REST
+        board.ticks(9)
+    assert not board.keys_sent, board.keys_sent
+
+
+def around(board, key, change):
+    """Medido no teclado: apertar uma tecla muda a leitura das vizinhas."""
+    for other in (key - 1, key + 1):
+        board.adc[other] = REST + change
+
+
+def test_tecla_que_balanca_nao_aciona():
+    """Medido no teclado: digitar forte balança uma tecla solta em até 7 unidades."""
+    board = ready(boot(new_flash()))
+    sensitive(board)
+    late(board)
+    f5 = KEYS["F5"]
+    for i in range(1500):
+        board.adc[f5] = REST + (9 if i % 60 < 30 else -4)
+        board.tick(instructions=30_000)
+    assert not board.keys_sent, board.keys_sent
+
+
+def test_vizinha_apertada_nao_muda_o_repouso():
+    """10 unidades a menos por 6 s. Se virassem repouso, soltar acionaria as duas."""
+    board = ready(boot(new_flash()))
+    sensitive(board)
+    late(board)
+    n = KEYS["N"]
+    around(board, n, -10)
+    move(board, n, REST + 600, 8)
+    board.ticks(6000, instructions=20_000)
+    around(board, n, 0)
+    move(board, n, REST, 8)
+    board.ticks(300)
+    assert [on for on, _ in board.keys_sent] == [True, False], board.keys_sent
+
+
+def test_vizinha_de_tecla_apertada_na_partida():
+    """O repouso das vizinhas foi medido 10 unidades abaixo do certo."""
+    board = boot(new_flash())
+    n = KEYS["N"]
+    board.adc[n] = REST + 600
+    around(board, n, -10)
+    ready(board)
+    sensitive(board)
+    late(board)
+    around(board, n, 0)
+    move(board, n, REST, 8)
+    board.ticks(500)
+    assert not board.keys_sent, board.keys_sent
+    board.adc[KEYS["M"]] = REST + 40
+    board.ticks(30)
+    assert [on for on, _ in board.keys_sent] == [True], "a vizinha volta a ser sensível"
+
+
+def test_repouso_desce_sozinho():
+    """Um repouso alto demais deixaria a tecla menos sensível."""
+    board = ready(boot(new_flash()))
+    late(board)
+    m = KEYS["M"]
+    board.adc[m] = REST - 20
+    board.ticks(400)
+    assert key_state(board, m)[1] <= REST - 14, key_state(board, m)
+    assert not board.keys_sent
+
+
 def transfer(board, image):
     blocks = [image[i : i + 64].ljust(64, b"\xff") for i in range(0, len(image), 64)]
     total = sum(map(sum, blocks)) & 0xFFFFFF
@@ -629,16 +723,24 @@ def test_espacador():
     assert [on for on, _ in board.keys_sent] == [True, False]
 
 
-def test_vem_da_versao_anterior():
-    """Ajustes, calibração e perfis gravados pela 1.03 continuam na versão nova.
+def test_vem_da_1_03():
+    comes_from("1.03")
 
-    `memoria-1.03.z` é a flash a partir de 0x08027000, escrita pela 1.03 rodando
-    neste mesmo teclado virtual.
+
+def test_vem_da_1_04():
+    comes_from("1.04")
+
+
+def comes_from(version):
+    """Ajustes, calibração e perfis gravados por outra versão continuam nesta.
+
+    `memoria-*.z` é a flash a partir de 0x08027000, escrita por aquela versão
+    rodando neste mesmo teclado virtual.
     """
     flash = new_flash()
-    flash[CONFIRM - FLASH :] = zlib.decompress((Path(__file__).parent / "memoria-1.03.z").read_bytes())
+    flash[CONFIRM - FLASH :] = zlib.decompress((Path(__file__).parent / f"memoria-{version}.z").read_bytes())
     board = ready(boot(flash))
-    assert board.command(0)[1:3] == b"\x04\x01"
+    assert board.command(0)[1:3] == b"\x05\x01"
     changed = struct.pack("<5H4B", 1230, 100, 200, 300, 250, 1, 1, 3, 0)
     for profile in range(4):
         for key in ("K", "Z"):

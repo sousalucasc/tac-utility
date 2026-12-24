@@ -1,6 +1,6 @@
 # Firmware do TAC75 HE
 
-**Em uso em um TAC75 HE desde 24/12/2026**, gravado pelo USB, sem abrir o teclado. Só esse teclado foi testado. A versão atual é a 1.04. Switches misturados e espaçadores só foram testados no teclado virtual: o real tem um modelo só.
+**Em uso em um TAC75 HE desde 24/12/2026**, gravado pelo USB, sem abrir o teclado. Só esse teclado foi testado. A versão atual é a 1.05, a que está em uso. Espaçadores só foram testados no teclado virtual.
 
 | Pasta | Conteúdo |
 |---|---|
@@ -14,7 +14,7 @@
 - **Micrômetros** no lugar da escala de 0 a 255, folga no fundo e curva por tecla.
 - **Um switch por tecla**, de uma lista de 54, com o curso de cada um, e **espaçador** de 0,05 mm em 0,05 mm. A tecla fica com pelo menos 2 mm de curso.
 - **Aproveita a calibração da Akko**, que o bootloader não apaga, até você fazer a guiada.
-- **Ruído**: o repouso acompanha a leitura depois que o USB liga, o ruído comum a todas as teclas é descontado, e uma tecla só sai do zero acima de 24 unidades. Por isso, atuação abaixo de uns 0,3 a 0,4 mm aciona por volta desse ponto.
+- **Ruído**: o repouso acompanha a leitura depois que o USB liga, o ruído comum a todas as teclas é descontado, e uma tecla só sai do zero acima de 12 unidades (24 até a 1.04). Por isso, atuação abaixo de uns 0,2 mm aciona por volta desse ponto. Tecla apertada mexe na leitura das vizinhas, e o repouso delas não muda por causa disso.
 - **Calibração com um aperto** por tecla. Aperto raso, abaixo de 3/4 do fundo conhecido, não conta.
 - **4 perfis e camada Fn**, com as 83 teclas já no mapa.
 - **Trava contra firmware travado** (`guard.c`), explicada abaixo.

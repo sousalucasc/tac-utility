@@ -83,7 +83,7 @@ App para configurar o **Akko TAC75 HE** no Windows, em Rust e sem Electron, com 
 - **Um programa por vez.** Outro programa falando com o teclado ao mesmo tempo pode trocar as respostas e mostrar valores errados.
 - **Os milímetros são estimados.** As curvas dos switches não foram medidas com instrumento, e em 11 modelos até o curso é suposto.
 - **Trocou um switch ou mexeu em espaçador?** Calibre essas teclas de novo. Até lá, a profundidade sai errada.
-- **Atuação muito rasa:** no firmware próprio, abaixo de uns 0,3 a 0,4 mm a tecla aciona por volta desse ponto, por causa do filtro de ruído.
+- **Atuação muito rasa:** no firmware próprio, abaixo de uns 0,2 mm (0,4 mm até a versão 1.04) a tecla aciona por volta desse ponto, por causa do filtro de ruído. Com valores assim, encostar de leve já conta como aperto.
 - **O executável não é assinado.** O Windows pode mostrar um aviso do SmartScreen. Baixe só da [página de versões](https://github.com/sousalucasc/tac75-config/releases) e confira o SHA-256.
 
 **Use por sua conta e risco.** O projeto é fornecido como está, sem garantia de nenhum tipo.

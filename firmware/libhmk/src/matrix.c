@@ -121,11 +121,14 @@ void matrix_recalibrate(bool reset_bottom_out_threshold) {
 #define REST_DRIFT_MAX 60
 // Diferença de leitura que ainda conta como parada
 #define REST_NOISE 6
-// Portão de ruído. Medido no teclado: a tecla solta chega a 20 unidades acima do
-// repouso, mais ainda ao lado de uma apertada, e no começo da curva 5 unidades já
-// são 0,1 mm. A tecla só sai do zero acima de ON, e só volta abaixo de OFF.
+// Portão de ruído, sobre a leitura já sem o ruído comum. No começo da curva, 5
+// unidades são 0,1 mm. Medido no teclado: a tecla solta balança até 7 unidades
+// quando se digita forte. Acima de ON ela sai do zero na hora; acima de NEAR, se continuar assim
+// por HOLD ms, porque um pico não dura. Só volta ao zero até OFF.
 #define NOISE_GATE_ON 24
-#define NOISE_GATE_OFF 8
+#define NOISE_GATE_NEAR 12
+#define NOISE_GATE_HOLD 2
+#define NOISE_GATE_OFF 6
 // Menor mudança mostrada ao app, em micrômetros
 #define SHOWN_STEP 40
 // Tempo parada antes de o repouso subir, e tempo por unidade, em ms. Subir
@@ -134,14 +137,33 @@ void matrix_recalibrate(bool reset_bottom_out_threshold) {
 #define REST_START_STEP 1
 #define REST_QUIET 500
 #define REST_STEP 2000
+// Descer é mais rápido: nada solta mais que solta. Mas uma tecla apertada baixa a
+// leitura da vizinha em até 10 unidades, e segui-la faria a vizinha disparar
+// depois. Por isso, com alguma tecla em uso, só uma queda maior que DROP vale.
+// Até MIN, desce tão devagar quanto sobe, para o ruído não puxar o repouso.
+#define REST_DOWN_MIN 6
+#define REST_DOWN_QUIET 100
+#define REST_DOWN_STEP 4
+#define REST_DROP 30
+// Queda de uma tecla que já estava apertada na partida. O repouso das vizinhas
+// foi medido com ela apertada: por RESETTLE ms, vale de novo a fase inicial.
+#define REST_HELD_DROP 100
+#define REST_RESETTLE 300
 
 static bool rest_starting = true;
 static uint32_t rest_tick;
 static uint32_t rest_usb_tick;
+static uint32_t rest_resettle_tick;
+static bool rest_resettling;
+// Alguma tecla está fora do repouso
+static bool any_moving;
+static uint16_t near_tick[NUM_KEYS];
 static struct {
   uint16_t reference;
   uint16_t quiet;
   uint16_t step;
+  // Quanto o repouso já caiu nesta soltura
+  uint16_t fallen;
 } rest_track[NUM_KEYS];
 
 static void matrix_set_rest(uint8_t key, uint16_t rest) {
@@ -149,8 +171,11 @@ static void matrix_set_rest(uint8_t key, uint16_t rest) {
   key_matrix[key].adc_bottom_out_value = matrix_bottom_out_value(key, rest);
 }
 
-// Chamada uma vez por milissegundo.
-static void matrix_track_rest(void) {
+// Posição sem tecla: o pino solto lê perto do máximo, onde nenhuma tecla chega
+#define EMPTY_READING 3000
+
+// Chamada uma vez por milissegundo. `common` é o ruído comum desta varredura.
+static void matrix_track_rest(int32_t common) {
   if (rest_starting) {
     if (!rest_usb_tick && tud_mounted())
       rest_usb_tick = timer_read() | 1;
@@ -158,36 +183,66 @@ static void matrix_track_rest(void) {
                         ? timer_elapsed(rest_usb_tick) < REST_START_AFTER_USB
                         : timer_read() < REST_START_LIMIT;
   }
-  const uint16_t quiet = rest_starting ? REST_START_QUIET : REST_QUIET;
-  const uint16_t step = rest_starting ? REST_START_STEP : REST_STEP;
+  if (rest_resettling)
+    rest_resettling = timer_elapsed(rest_resettle_tick) < REST_RESETTLE;
+  const bool fast = rest_starting || rest_resettling;
+  const uint16_t quiet = fast ? REST_START_QUIET : REST_QUIET;
+  const uint16_t step = fast ? REST_START_STEP : REST_STEP;
+
+  // O que muda em todas juntas e fica (partida, temperatura) vai aos poucos para
+  // o repouso. A leitura corrigida não muda com isso.
+  static uint16_t shared;
+  int32_t shift = 0;
+  if (common == 0) {
+    shared = 0;
+  } else if (++shared >= step) {
+    shared = 0;
+    shift = common > 0 ? 1 : -1;
+  }
 
   for (uint32_t i = 0; i < NUM_KEYS; i++) {
-    const uint16_t reading = key_matrix[i].adc_filtered;
-    const uint16_t rest = key_matrix[i].adc_rest_value;
+    int32_t rest = key_matrix[i].adc_rest_value;
+    if (key_matrix[i].adc_filtered >= EMPTY_READING)
+      continue;
+    const int32_t reading = M_MAX(0, (int32_t)key_matrix[i].adc_filtered - common);
+    const int32_t offset = reading - rest;
 
-    if (reading + REST_NOISE < rest) {
-      // Nada solta mais que solta: a tecla estava apertada na partida.
-      matrix_set_rest((uint8_t)i, reading);
+    if (offset < -REST_DROP) {
+      rest_track[i].fallen = (uint16_t)M_MIN(rest_track[i].fallen - offset, UINT16_MAX);
+      if (rest_track[i].fallen > REST_HELD_DROP) {
+        rest_resettling = true;
+        rest_resettle_tick = timer_read();
+      }
+      rest_track[i].quiet = rest_track[i].step = 0;
+      matrix_set_rest((uint8_t)i, (uint16_t)M_MAX(0, reading + shift));
       continue;
     }
     if (reading > rest_track[i].reference + REST_NOISE ||
         reading + REST_NOISE < rest_track[i].reference) {
-      rest_track[i].reference = reading;
+      rest_track[i].reference = (uint16_t)reading;
       rest_track[i].quiet = 0;
-    } else if (rest_track[i].quiet < quiet) {
+    } else if (rest_track[i].quiet < REST_QUIET) {
       rest_track[i].quiet++;
     }
-    // Fora da fase inicial, uma tecla acionada nunca muda o repouso.
-    if (reading > rest && reading - rest <= REST_DRIFT_MAX &&
-        rest_track[i].quiet >= quiet &&
-        (rest_starting || !key_matrix[i].is_pressed)) {
-      if (++rest_track[i].step >= step) {
-        rest_track[i].step = 0;
-        matrix_set_rest((uint8_t)i, (uint16_t)(rest + 1));
-      }
-    } else {
+    if (rest_track[i].quiet >= REST_DOWN_QUIET)
+      rest_track[i].fallen = 0;
+
+    const bool sink = !fast && offset <= -REST_DOWN_MIN;
+    const bool down = offset < 0 && !any_moving &&
+                      rest_track[i].quiet >= (sink ? REST_DOWN_QUIET : quiet);
+    // Fora da fase inicial, uma tecla acionada só muda o repouso se mal saiu dele:
+    // assim um repouso errado por pouco não a deixa presa.
+    const bool up = offset > 0 && offset <= REST_DRIFT_MAX && rest_track[i].quiet >= quiet &&
+                    (fast || !key_matrix[i].is_pressed || offset <= NOISE_GATE_ON);
+    if (!up && !down) {
       rest_track[i].step = 0;
+    } else if (++rest_track[i].step >= (sink ? REST_DOWN_STEP : step)) {
+      rest_track[i].step = 0;
+      rest += up ? 1 : -1;
     }
+    rest += shift;
+    if (rest != key_matrix[i].adc_rest_value)
+      matrix_set_rest((uint8_t)i, (uint16_t)M_MAX(0, rest));
   }
 }
 
@@ -302,8 +357,6 @@ bool matrix_actuation_valid(const actuation_t *actuation) {
   return key_config_valid(&config, switch_travel(matrix_switch(actuation), actuation->spacer));
 }
 
-// Posição sem tecla: o pino solto lê perto do máximo
-#define EMPTY_REST 3000
 // Teclas soltas necessárias para confiar na média, e maior correção
 #define COMMON_MIN_KEYS 20
 #define COMMON_MAX 60
@@ -312,12 +365,18 @@ bool matrix_actuation_valid(const actuation_t *actuation) {
 // alimentação dos sensores: medido no teclado, 20 unidades em todas ao mesmo
 // tempo, o bastante para acionar uma tecla sensível.
 static int32_t matrix_common_noise(void) {
+  any_moving = false;
   int32_t sum = 0;
   int32_t count = 0;
   for (uint32_t i = 0; i < NUM_KEYS; i++) {
     const key_state_t *key = &key_matrix[i];
-    if (!key->moving && key->adc_rest_value < EMPTY_REST) {
-      sum += (int32_t)key->adc_filtered - key->adc_rest_value;
+    if (key->adc_filtered >= EMPTY_READING)
+      continue;
+    const int32_t offset = (int32_t)key->adc_filtered - key->adc_rest_value;
+    if (key->moving)
+      any_moving = true;
+    else if (offset >= -2 * COMMON_MAX && offset <= 2 * COMMON_MAX) {
+      sum += offset;
       count++;
     }
   }
@@ -339,6 +398,7 @@ void matrix_scan(void) {
   for (uint32_t i = 0; i < NUM_KEYS; i++)
     key_matrix[i].adc_filtered = matrix_filter((uint8_t)i);
   const int32_t common = matrix_common_noise();
+  const uint16_t now = (uint16_t)timer_read();
 
   for (uint32_t i = 0; i < NUM_KEYS; i++) {
     key_state_t *key = &key_matrix[i];
@@ -349,7 +409,10 @@ void matrix_scan(void) {
     const uint8_t spacer = matrix_spacer(actuation);
     const uint16_t travel = switch_travel(sw, spacer);
     const uint16_t rest = key->adc_rest_value;
-    if (reading > rest + NOISE_GATE_ON)
+    if (reading <= rest + NOISE_GATE_NEAR)
+      near_tick[i] = now;
+    if (reading > rest + NOISE_GATE_ON ||
+        (uint16_t)(now - near_tick[i]) > NOISE_GATE_HOLD)
       key->moving = true;
     else if (reading <= rest + NOISE_GATE_OFF)
       key->moving = false;
@@ -374,14 +437,14 @@ void matrix_scan(void) {
       key->depth = shown;
     key->distance = (uint8_t)((uint32_t)shown * 255 / travel);
     key->is_pressed = key_update(&key->trigger, config, depth, travel) && !calibrating &&
-                      (!rest_starting ||
+                      (!(rest_starting || rest_resettling) ||
                        key->adc_filtered > key->adc_rest_value + REST_START_PRESS);
   }
   if (calibrating) {
     matrix_calibration_task();
   } else if (timer_read() != rest_tick) {
     rest_tick = timer_read();
-    matrix_track_rest();
+    matrix_track_rest(common);
   }
 }
 
