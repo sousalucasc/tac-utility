@@ -114,7 +114,6 @@ cargo run --release -p tac75
 | [`app/`](app/README.md) | O app, em Rust e GPUI |
 | [`firmware/`](firmware/README.md) | O firmware próprio, os testes e como compilar |
 | [`tac75-specs/`](tac75-specs/) | O que se sabe do hardware e do protocolo |
-| [`plano/`](plano/README.md) | Etapas do projeto |
 
 ## Licenças e créditos
 

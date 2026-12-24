@@ -48,7 +48,7 @@ Os passos 3 a 5 foram testados com o bootloader original rodando inteiro no tecl
 
 ## Por SWD, abrindo o teclado
 
-**Nada do que vem a seguir foi feito neste teclado.** O procedimento vem de outra pessoa com a placa V0.1. O guia dela está em `repos/Aliceria_tac75modding/docs/`.
+**Nada do que vem a seguir foi feito neste teclado.** O procedimento vem de outra pessoa com a placa V0.1. O guia dela está em [Aliceria/tac75modding](https://github.com/Aliceria/tac75modding/tree/main/docs).
 
 ## Antes de tudo: backup
 

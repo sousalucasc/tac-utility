@@ -29,7 +29,7 @@ A calibração e as configurações vêm de análise da [plataforma]. Os endere�
 | Item | Valor |
 |---|---|
 | Versão no servidor | v502, de 07/08/2025 |
-| Arquivo | [firmware-oficial/2782_v502.bin](firmware-oficial/2782_v502.bin), 133.696 bytes |
+| Arquivo | firmware-oficial/2782_v502.bin, 133.696 bytes |
 | SHA-256 | `2e188151b6025aac685855c6088959fa3d9c9058d9055bfb07a92c380b68f306` |
 | 5.01, 5.03 a 5.06 | O servidor responde 404 |
 

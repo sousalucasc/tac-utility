@@ -636,6 +636,6 @@ fn planned(page: Page) -> Div {
             .items_center()
             .justify_center()
             .child(heading(format!("{} chega na etapa {step}", page.title()), 20.))
-            .child(text("Esta tela ainda não existe. A ordem das etapas está em plano/README.md.", 14.).mt(px(8.))),
+            .child(text("Esta tela ainda não existe.", 14.).mt(px(8.))),
     )
 }

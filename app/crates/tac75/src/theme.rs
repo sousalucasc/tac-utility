@@ -1,4 +1,4 @@
-//! Medidas e cores lidas do Wootility 5.4.3. Ver `plano/2-interface.md`.
+//! Medidas e cores lidas do Wootility 5.4.3.
 
 use gpui::{rgb, rgba, FontWeight, Hsla};
 

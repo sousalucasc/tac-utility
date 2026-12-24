@@ -51,7 +51,7 @@ O espaçador corta o fim da curva: o fundo calibrado passa a valer como o ponto 
 
 A identidade (`COMMAND_FIRMWARE_VERSION`) também diz por que o chip ligou desta vez. "Cão de guarda" significa que o firmware travou.
 
-**Só um programa por vez.** Dois ao mesmo tempo trocam as respostas um do outro. O app e os exemplos usam uma trava para impedir isso.
+**Só um programa por vez.** Dois ao mesmo tempo trocam as respostas um do outro. O app usa uma trava para impedir isso.
 
 ## Trava
 
@@ -82,7 +82,7 @@ cd firmware/libhmk
 
 `firmware/empacotar.py` gera `pronto/tac75he.bin`, a imagem que o app grava. Rode depois de cada compilação, e compile o app de novo.
 
-`firmware/testes/rodar.sh` roda os testes no binário. Eles precisam do firmware oficial em `tac75-specs/firmware-oficial/`.
+`firmware/testes/rodar.sh` roda os testes no binário. Eles precisam do firmware oficial 5.02 em `tac75-specs/firmware-oficial/2782_v502.bin`, que é da Akko e não está aqui.
 
 O app também é testado contra o binário real, por `testes/servidor.py`:
 
@@ -91,4 +91,4 @@ cd app
 cargo test -p device -- --ignored
 ```
 
-`comparar_base.py` confere uma compilação da base **sem mudanças** contra o binário publicado. Em 24/12/2026 os 31.528 bytes bateram; só a compactação dos metadados difere, com o mesmo conteúdo.
+Da libhmk, este repositório traz só a configuração do TAC75. As outras placas estão no projeto original.

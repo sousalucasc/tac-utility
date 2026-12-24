@@ -2,7 +2,7 @@
 //!
 //! A lista de comandos é fechada: leitura, envio da profundidade, ajustes de uma
 //! tecla por vez, troca de perfil e calibração. Entrar em atualização, apagar flash e restaurar padrões
-//! ficam de fora de propósito: ver `plano/1-app.md`.
+//! ficam de fora de propósito.
 
 pub const VID: u16 = 0x3151;
 pub const PID: u16 = 0x502D;

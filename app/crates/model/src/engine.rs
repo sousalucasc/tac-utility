@@ -1,4 +1,4 @@
-//! Regra de acionamento do firmware novo (`plano/3-firmware.md`).
+//! Regra de acionamento do firmware novo.
 //!
 //! As deadzones limitam a posição antes do Rapid Trigger, sem exceção por
 //! velocidade.

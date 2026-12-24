@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-# Salva imagens das telas para comparar com `plano/referencias`.
+# Salva imagens das telas para o README.
 captura = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]

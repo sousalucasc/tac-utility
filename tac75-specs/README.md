@@ -19,17 +19,12 @@ Pesquisa de 24/12/2026 para o seu teclado (USB `3151:502D`, ID de modelo 2782, f
 | [03-protocolo-hid.md](03-protocolo-hid.md) | Comandos USB usados pelo app |
 | [04-deadzone-e-calibracao.md](04-deadzone-e-calibracao.md) | Por que a deadzone falha, curvas e calibração |
 | [05-gravacao-e-recuperacao.md](05-gravacao-e-recuperacao.md) | Backup, SWD, DFU e o que nunca fazer |
-| [06-caminhos.md](06-caminhos.md) | Opções para o app e o firmware, e ordem sugerida |
 | [fontes.md](fontes.md) | Origem, versão e licença de cada fonte |
 
 | Pasta | Conteúdo |
 |---|---|
 | `dados/` | Matriz das 83 teclas, curvas dos switches, suas medições e a configuração lida |
 | `imagens/` | Fotos reais da placa e a ligação SWD |
-| `datasheets/` | Datasheet, manual de referência e SVD do AT32F405 |
-| `firmware-oficial/` | Firmware 5.02 do servidor do fabricante, conferido por SHA-256 |
-| `ferramentas/` | Medidor de profundidade e scripts de análise usados aqui |
-| `repos/` | Cópias dos projetos de referência |
 
 ## Como ler as marcações
 

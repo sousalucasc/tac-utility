@@ -1,12 +1,52 @@
+# Compilação
 target/
-app/capturas/
+.pio/
+__pycache__/
+*.pyc
 
-# Material de terceiros: fica só neste PC. As origens estão em tac75-specs/fontes.md.
+# Ferramentas instaladas por firmware/README.md
+.ferramentas/
+.venv/
+
+# Editor, sistema e sobras
+.vscode/
+.idea/
+.vs/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
+*.bak
+*.swp
+
+# Segredos
+.env
+.env.*
+*.pem
+*.key
+
+# Só neste PC: anotações, capturas e testes que mexem no teclado
+plano/
+app/capturas/
+app/crates/device/examples/
+tac75-specs/06-caminhos.md
+tac75-specs/ferramentas/
+
+# Material de terceiros. As origens estão em tac75-specs/fontes.md.
 tac75-specs/repos/
 tac75-specs/firmware-oficial/
 tac75-specs/datasheets/
-plano/referencias/
+tac75-specs/imagens/*
+!tac75-specs/imagens/board-overview.jpg
+!tac75-specs/imagens/board-revision.jpg
+!tac75-specs/imagens/guide-controller.png
+!tac75-specs/imagens/wiring.svg
 
-# Compilador do firmware, instalado por firmware/README.md.
-.ferramentas/
-.pio/
+# Partes da libhmk que não são do TAC75
+firmware/comparar_base.py
+firmware/libhmk/.github/
+firmware/libhmk/firmware/
+firmware/libhmk/tools/
+firmware/libhmk/keyboards/*
+!firmware/libhmk/keyboards/tac75he/

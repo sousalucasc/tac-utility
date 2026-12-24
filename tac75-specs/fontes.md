@@ -1,6 +1,6 @@
 # Fontes
 
-Consultadas em 24/12/2026. As cópias em `repos/` são de terceiros: ler antes de executar qualquer coisa.
+Consultadas em 24/12/2026. São projetos de terceiros: ler antes de executar qualquer coisa.
 
 | Projeto | Commit | Data | Licença | Uso |
 |---|---|---|---|---|
@@ -33,6 +33,6 @@ Consultadas em 24/12/2026. As cópias em `repos/` são de terceiros: ler antes d
 ## Análise própria
 
 - Medições e leituras do seu teclado em `dados/`.
-- Desmontagem da 5.02 com Capstone, pelos scripts em `ferramentas/`.
+- Desmontagem da 5.02 com Capstone.
 
 O firmware oficial é da Akko/RongYuan: serve para estudo aqui, não para redistribuir.
