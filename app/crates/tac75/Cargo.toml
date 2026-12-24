@@ -1,0 +1,16 @@
+[package]
+name = "tac75"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Salva imagens das telas para comparar com `plano/referencias`.
+captura = ["gpui/test-support", "gpui_platform/test-support"]
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+model.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

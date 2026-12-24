@@ -1,0 +1,4 @@
+[package]
+name = "proto-akko"
+version.workspace = true
+edition.workspace = true

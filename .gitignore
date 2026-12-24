@@ -1,0 +1,8 @@
+target/
+app/capturas/
+
+# Material de terceiros: fica só neste PC. As origens estão em tac75-specs/fontes.md.
+tac75-specs/repos/
+tac75-specs/firmware-oficial/
+tac75-specs/datasheets/
+plano/referencias/
