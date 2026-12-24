@@ -106,6 +106,7 @@ fn igual_ao_simulador_do_app() {
             top_deadzone: c.top_deadzone,
             bottom_deadzone: c.bottom_deadzone,
             switch: 0,
+            spacer: 0,
         };
         let (mut state, mut engine, mut depth) = (State::default(), KeyEngine::default(), 0i32);
         for _ in 0..2000 {
@@ -146,6 +147,25 @@ fn curvas_crescem_e_terminam_no_curso() {
         let depths: Vec<u16> = (0..=4095).map(|r| curve.depth(CAL, r)).collect();
         assert!(depths.windows(2).all(|w| w[0] <= w[1]));
         assert_eq!((depths[1000], depths[2600], depths[4095]), (0, curve.travel(), curve.travel()));
+    }
+}
+
+/// O espaçador corta o fim do curso: a mesma força do ímã continua valendo a
+/// mesma profundidade, e só o fundo muda de lugar.
+#[test]
+fn espacador_encurta_o_curso_sem_mudar_o_resto() {
+    let plain = Curve::new(TIKKEN).unwrap();
+    for units in 1..=40u8 {
+        let short = plain.with_spacer(units);
+        assert_eq!(short.travel(), 4000 - 50 * units as u16);
+        let bottom = reading(plain, short.travel());
+        let calibration = Calibration { bottom, ..CAL };
+        for r in CAL.rest..=bottom {
+            let (a, b) = (short.depth(calibration, r), plain.depth(CAL, r));
+            assert!(a.abs_diff(b) <= 25, "{units}: {r} dá {a}, e sem espaçador {b}");
+        }
+        assert_eq!(short.depth(calibration, bottom), short.travel());
+        assert_eq!(short.depth(calibration, 4095), short.travel());
     }
 }
 

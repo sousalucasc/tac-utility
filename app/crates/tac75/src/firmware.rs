@@ -48,6 +48,11 @@ impl Studio {
         matches!(self.update, Update::Running(..))
     }
 
+    /// O teclado tem uma versão anterior do firmware próprio?
+    fn is_outdated(&self) -> bool {
+        self.keyboard_data().is_some_and(|k| k.snapshot.is_own() && k.snapshot.version < Image::OWN_VERSION)
+    }
+
     fn choose_official(&mut self, cx: &mut Context<Self>) {
         let options = PathPromptOptions { files: true, directories: false, multiple: false, prompt: None };
         let chosen = cx.prompt_for_paths(options);
@@ -87,6 +92,7 @@ impl Studio {
         let body = card().child(card_title("Firmware próprio", None, None));
         let caption = match (self.is_waiting_firmware(), self.is_own()) {
             (true, _) => "Concluir a instalação",
+            (_, true) if self.is_outdated() => "Atualizar",
             (_, true) => "Instalar de novo",
             _ => "Instalar",
         };
@@ -105,11 +111,24 @@ impl Studio {
                 .child(div().flex().child(act("instalar", caption, Tone::Primary, ready, ask, cx))),
             Update::Confirm(image) => {
                 let official = image.target() == Target::Official;
-                let title = if official { "Voltar para a 5.02 da Akko?" } else { "Instalar o firmware próprio?" };
-                body.child(heading(title, 20.).text_color(t::accent()))
-                    .child(text("• O firmware atual é apagado, e não dá para copiá-lo antes.", 14.).mt(px(8.)))
-                    .child(text("• Ajustes e perfis da Akko são apagados. Uma cópia fica em Documentos.", 14.))
-                    .child(text("• A calibração continua no teclado.", 14.))
+                // De uma versão nossa para outra, o bootloader não toca nos ajustes.
+                let update = !official && self.is_own();
+                let title = match (official, update) {
+                    (true, _) => "Voltar para a 5.02 da Akko?",
+                    (_, true) => "Atualizar o firmware próprio?",
+                    _ => "Instalar o firmware próprio?",
+                };
+                let losses: &[&str] = if update {
+                    &["• Ajustes, perfis e calibração continuam no teclado."]
+                } else {
+                    &[
+                        "• O firmware atual é apagado, e não dá para copiá-lo antes.",
+                        "• Os quatro perfis são apagados. O app só traz de volta o ativo: exporte os outros antes.",
+                        "• A calibração continua no teclado.",
+                    ]
+                };
+                body.child(heading(title, 20.).mb(px(8.)).text_color(t::accent()))
+                    .children(losses.iter().map(|line| text(*line, 14.)))
                     .child(text("• Não tire o cabo nem desligue o PC até terminar.", 14.))
                     .child(text("• Tenha outro teclado ou o mouse à mão: este para de digitar.", 14.))
                     .child(div().flex_1())
@@ -142,6 +161,9 @@ impl Studio {
             }
             Update::Done(target) => {
                 let message = match target {
+                    Target::Own if self.was_own => {
+                        "Os sensores foram conferidos. Seus ajustes, perfis e calibração continuam no teclado."
+                    }
                     Target::Own => {
                         "Os sensores foram conferidos e a calibração da Akko foi aproveitada. Para trazer seus \
                          ajustes, use Configurações gerais, em Voltar aos ajustes da cópia. Depois, faça a \
@@ -175,7 +197,7 @@ impl Studio {
         card()
             .child(card_title("Neste teclado", None, None))
             .child(fact("Firmware", now))
-            .child(fact("Vem com o app", "Próprio 1.03"))
+            .child(fact("Vem com o app", format!("Próprio {}", version(Image::OWN_VERSION))))
             .child(div().flex_1())
             .child(label("SAÍDA DE EMERGÊNCIA"))
             .child(

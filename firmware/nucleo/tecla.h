@@ -17,6 +17,12 @@ typedef struct {
 } curve_t;
 
 typedef struct {
+  // Índice da curva: diz a forma, e não o curso
+  uint8_t curve;
+  uint16_t travel;
+} switch_t;
+
+typedef struct {
   uint16_t rest;
   uint16_t bottom;
 } key_calibration_t;
@@ -37,13 +43,27 @@ typedef struct {
   uint8_t phase;
 } trigger_state_t;
 
-// Menor diferença aceita entre repouso e fundo. Abaixo disso é defeito ou
-// calibração incompleta.
+// Menor diferença aceita entre repouso e fundo, com o curso inteiro. Abaixo
+// disso é defeito ou calibração incompleta.
 #define MIN_SPAN 500
+
+// Unidade do espaçador, e menor curso que ele pode deixar.
+#define SPACER_UNIT 50
+#define MIN_TRAVEL 2000
+
+// Curso com o espaçador, que faz a tecla bater no fundo antes.
+uint16_t switch_travel(const switch_t *sw, uint8_t spacer);
+
+// `span`, medido no curso inteiro, para o curso que o espaçador deixa.
+uint16_t switch_span(const curve_t *curve, const switch_t *sw, uint8_t spacer, uint16_t span);
 
 // Profundidade de uma leitura. Nunca muda a calibração: passar do fundo dá o
 // curso inteiro, e só. Calibração inválida dá 0, para a tecla não disparar.
-uint16_t key_depth(const curve_t *curve, key_calibration_t calibration, uint16_t reading);
+//
+// `curve` é a de `sw`. Com espaçador, o fundo calibrado é um ponto no meio da
+// curva, e não o fim dela.
+uint16_t key_depth(const curve_t *curve, const switch_t *sw, uint8_t spacer,
+                   key_calibration_t calibration, uint16_t reading);
 
 // Posição usada pelo acionamento, já com as deadzones.
 uint16_t key_position(const trigger_config_t *config, uint16_t depth, uint16_t travel);
@@ -62,6 +82,8 @@ bool key_config_valid(const trigger_config_t *config, uint16_t travel);
 
 typedef struct {
   uint16_t rest;
+  // Abaixo da metade disto, a tecla está solta. Ver `MIN_SPAN`.
+  uint16_t floor;
   // Menor curso aceito, a partir do repouso. Separa aperto de meio aperto.
   uint16_t minimum;
   // Diferença que ainda conta como leitura parada.
@@ -77,7 +99,8 @@ typedef struct {
   uint8_t presses;
 } bottom_calibration_t;
 
-void bottom_start(bottom_calibration_t *b, uint16_t rest, uint16_t minimum, uint16_t noise, uint16_t hold);
+void bottom_start(bottom_calibration_t *b, uint16_t rest, uint16_t floor, uint16_t minimum,
+                  uint16_t noise, uint16_t hold);
 
 // Processa uma leitura. Verdadeiro quando um aperto válido acaba de terminar.
 bool bottom_feed(bottom_calibration_t *b, uint16_t reading);

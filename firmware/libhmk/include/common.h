@@ -20,7 +20,7 @@
 //--------------------------------------------------------------------+
 
 // Versão do firmware do TAC75, e não da libhmk em que ele se baseia (1.8)
-#define FIRMWARE_VERSION 0x0103
+#define FIRMWARE_VERSION 0x0104
 // Outros firmwares usam o mesmo VID e PID. O app só fala com quem responde isto.
 #define FIRMWARE_ID "TAC75HE"
 
@@ -120,9 +120,10 @@ typedef struct __attribute__((packed)) {
   uint16_t release;
   uint8_t rapid_trigger;
   uint8_t continuous;
-  // Índice da curva em `curvas.h`
+  // Índice em `switches`, de `curvas.h`
   uint8_t switch_type;
-  uint8_t reserved;
+  // Espaçador, em passos de `SPACER_UNIT`
+  uint8_t spacer;
 } actuation_t;
 
 // Advanced key types

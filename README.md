@@ -4,7 +4,7 @@ App para configurar o **Akko TAC75 HE** no Windows, em Rust e sem Electron, com 
 
 **[Baixar a versão mais recente](https://github.com/sousalucasc/tac75-config/releases/latest)** · Windows 10 ou 11 de 64 bits, sem instalar
 
-![Ponto de atuação e deadzones por tecla](imagens/atuacao.png)
+![Configurações rápidas, com a profundidade ao vivo](imagens/rapidas.png)
 
 > [!CAUTION]
 > **Instalar o firmware próprio pode inutilizar o teclado.** Ele apaga o firmware da Akko, foi testado em **um único teclado** e, no pior caso, a recuperação exige abrir o teclado e usar um gravador SWD. Leia [Riscos](#riscos) antes.
@@ -22,7 +22,7 @@ App para configurar o **Akko TAC75 HE** no Windows, em Rust e sem Electron, com 
 | Remapear, com a camada Fn | ✅ | ✅ |
 | Profundidade ao vivo | ✅ | ✅ |
 | Calibração guiada | ✅ | Um aperto por tecla |
-| Switch diferente por tecla | ❌ | ✅ |
+| Switch diferente por tecla, com espaçador | ❌ | ✅ (a partir da 1.04) |
 | Luzes (RGB) | Continuam, mas o app não configura | ❌ |
 | Trava da tecla Windows, troca WASD/setas, roda do mouse | ✅ | ❌ |
 
@@ -81,13 +81,18 @@ App para configurar o **Akko TAC75 HE** no Windows, em Rust e sem Electron, com 
 ### Durante o uso
 
 - **Um programa por vez.** Outro programa falando com o teclado ao mesmo tempo pode trocar as respostas e mostrar valores errados.
-- **Os milímetros são estimados.** As curvas dos switches não foram medidas com instrumento.
+- **Os milímetros são estimados.** As curvas dos switches não foram medidas com instrumento, e em 11 modelos até o curso é suposto.
+- **Trocou um switch ou mexeu em espaçador?** Calibre essas teclas de novo. Até lá, a profundidade sai errada.
 - **Atuação muito rasa:** no firmware próprio, abaixo de uns 0,3 a 0,4 mm a tecla aciona por volta desse ponto, por causa do filtro de ruído.
 - **O executável não é assinado.** O Windows pode mostrar um aviso do SmartScreen. Baixe só da [página de versões](https://github.com/sousalucasc/tac75-config/releases) e confira o SHA-256.
 
 **Use por sua conta e risco.** O projeto é fornecido como está, sem garantia de nenhum tipo.
 
 ## Telas
+
+**Seletor de switches**, com um diferente por tecla:
+
+![Seletor de switches](imagens/switches.png)
 
 | Remapear | Aviso antes de gravar o firmware |
 |---|---|

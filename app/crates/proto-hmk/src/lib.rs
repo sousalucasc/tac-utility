@@ -4,7 +4,7 @@ mod keycode;
 
 pub use keycode::{binding, keycode};
 
-use model::{KeySettings, Layer, KEYS, SWITCHES};
+use model::{KeySettings, Layer, Um, KEYS, SPACER_STEP, SWITCHES};
 
 pub const VID: u16 = 0xAB50;
 pub const PID: u16 = 0xAB75;
@@ -21,6 +21,10 @@ pub const POSITIONS: usize = 90;
 pub const PRESSES: u8 = 1;
 /// Primeira versão que diz a posição nas leituras em partes.
 pub const TELLS_PART: u16 = 0x0103;
+/// Primeira versão com a lista completa de switches e o espaçador.
+pub const ALL_SWITCHES: u16 = 0x0104;
+/// Switches que as versões anteriores conhecem.
+pub const OLD_SWITCHES: u8 = 8;
 
 const ACTUATION_SIZE: usize = 14;
 const ACTUATIONS: usize = 4;
@@ -161,13 +165,14 @@ fn encode_key(k: &KeySettings) -> [u8; ACTUATION_SIZE] {
     bytes[10] = k.rapid_trigger as u8;
     bytes[11] = k.continuous as u8;
     bytes[12] = k.switch;
+    bytes[13] = (k.spacer / SPACER_STEP) as u8;
     bytes
 }
 
 fn decode_key(b: &[u8]) -> Option<KeySettings> {
     let um = |at: usize| u16::from_le_bytes([b[2 * at], b[2 * at + 1]]);
     let flag = |v: u8| (v <= 1).then_some(v == 1);
-    Some(KeySettings {
+    let mut key = KeySettings {
         actuation: um(0),
         top_deadzone: um(1),
         bottom_deadzone: um(2),
@@ -177,7 +182,12 @@ fn decode_key(b: &[u8]) -> Option<KeySettings> {
         rapid_trigger: flag(b[10])?,
         continuous: flag(b[11])?,
         switch: ((b[12] as usize) < SWITCHES.len()).then_some(b[12])?,
-    })
+        spacer: 0,
+    };
+    // Um espaçador grande demais não vale, como no firmware.
+    let spacer = b[13] as Um * SPACER_STEP;
+    key.spacer = if spacer <= key.max_spacer() { spacer } else { 0 };
+    Some(key)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,7 +297,8 @@ mod tests {
             continuous: true,
             top_deadzone: 50,
             bottom_deadzone: 150,
-            switch: 3,
+            switch: 40,
+            spacer: 450,
         };
         let request = Request::SetActuation { profile: 2, from: 7, keys: vec![k; 4] };
         let packet = request.encode();
@@ -295,6 +306,8 @@ mod tests {
         let mut reply = [0; 64];
         reply[1..57].copy_from_slice(&packet[5..61]);
         assert_eq!(actuations(&reply).unwrap(), [k; 4]);
+        reply[1 + 13] = 255;
+        assert_eq!(actuations(&reply).unwrap()[0].spacer, 0);
         reply[1 + 12] = 200;
         assert_eq!(actuations(&reply), None);
     }

@@ -4,11 +4,13 @@ pub mod binding;
 pub mod engine;
 pub mod history;
 pub mod layout;
+mod switches;
 
 pub use binding::{Binding, Layer, Map, CATALOG};
 pub use engine::KeyEngine;
 pub use history::History;
 pub use layout::{Key, KEYS};
+pub use switches::{LISTED, SWITCHES};
 
 pub type Um = u16;
 
@@ -25,6 +27,8 @@ pub struct KeySettings {
     pub bottom_deadzone: Um,
     /// Índice em `SWITCHES`.
     pub switch: u8,
+    /// Quanto um espaçador tira do curso. Múltiplo de `SPACER_STEP`.
+    pub spacer: Um,
 }
 
 impl Default for KeySettings {
@@ -39,6 +43,7 @@ impl Default for KeySettings {
             top_deadzone: 0,
             bottom_deadzone: 0,
             switch: 0,
+            spacer: 0,
         }
     }
 }
@@ -46,10 +51,28 @@ impl Default for KeySettings {
 pub const MIN_STEP: Um = 100;
 pub const MAX_SENSITIVITY: Um = 2350;
 pub const MAX_DEADZONE: Um = 1000;
+pub const SPACER_STEP: Um = 50;
+/// Maior espaçador, se sobrar curso.
+pub const MAX_SPACER: Um = 3000;
+/// Menor curso que um espaçador pode deixar.
+pub const MIN_TRAVEL: Um = 2000;
 
 impl KeySettings {
+    /// Curso que a tecla faz, já com o espaçador.
     pub fn travel(&self) -> Um {
-        SWITCHES[self.switch as usize].travel
+        SWITCHES[self.switch as usize].travel - self.spacer
+    }
+
+    pub fn max_spacer(&self) -> Um {
+        MAX_SPACER.min(SWITCHES[self.switch as usize].travel - MIN_TRAVEL)
+    }
+
+    /// Troca o espaçador, ou o switch com o espaçador que já havia, sem deixar
+    /// a tecla quase sem curso.
+    pub fn set_switch(&mut self, switch: u8, spacer: Um) {
+        self.switch = switch;
+        self.spacer = (spacer / SPACER_STEP * SPACER_STEP).min(self.max_spacer());
+        *self = self.clamped(self.travel());
     }
 
     /// Traz os valores para combinações possíveis: a atuação nunca fica dentro
@@ -63,8 +86,9 @@ impl KeySettings {
         self.actuation = self.actuation.clamp(min, max);
         // Com o Rapid Trigger desligado, a sensibilidade guardada não muda.
         if self.rapid_trigger {
-            self.press = self.press.clamp(MIN_STEP, MAX_SENSITIVITY);
-            self.release = if self.split { self.release.clamp(MIN_STEP, MAX_SENSITIVITY) } else { self.press };
+            let limit = MAX_SENSITIVITY.min(max);
+            self.press = self.press.clamp(MIN_STEP, limit);
+            self.release = if self.split { self.release.clamp(MIN_STEP, limit) } else { self.press };
         }
         self
     }
@@ -136,22 +160,14 @@ pub struct Switch {
     pub brand: &'static str,
     pub name: &'static str,
     pub travel: Um,
-    /// Sem medição, os milímetros são estimados.
+    /// A curva é a deste switch. Sem isso, os milímetros são estimados.
     pub measured: bool,
+    /// O curso vem do fabricante ou de uma loja. Sem isso, é suposto.
+    pub published: bool,
+    /// Cores aproximadas, para o desenho.
+    pub housing: u32,
+    pub stem: u32,
 }
-
-/// Na ordem de `firmware/nucleo/curvas.h`. As curvas medidas são as que a Akko
-/// usa para cada família de switch.
-pub const SWITCHES: &[Switch] = &[
-    Switch { brand: "Wooting", name: "Lekker Tikken", travel: 4000, measured: false },
-    Switch { brand: "Gateron", name: "Genérico", travel: 3500, measured: true },
-    Switch { brand: "Kailh", name: "Magnetic Jade", travel: 3550, measured: true },
-    Switch { brand: "TTC", name: "King", travel: 3450, measured: true },
-    Switch { brand: "Ketai", name: "Ketai", travel: 3500, measured: true },
-    Switch { brand: "Akko", name: "Astrolink", travel: 3500, measured: true },
-    Switch { brand: "Outros", name: "Magnetic White", travel: 3500, measured: true },
-    Switch { brand: "Outros", name: "Uranus", travel: 3450, measured: true },
-];
 
 /// O que o firmware da Akko usa neste teclado, para qualquer switch.
 pub const GENERIC_SWITCH: u8 = 1;
@@ -173,6 +189,30 @@ mod tests {
         let s = KeySettings { rapid_trigger: true, press: 700, release: 200, ..Default::default() };
         assert_eq!(s.clamped(4000).release, 700);
         assert_eq!(KeySettings { split: true, ..s }.clamped(4000).release, 200);
+    }
+
+    #[test]
+    fn espacador_deixa_curso_e_ajusta_o_resto() {
+        for switch in 0..SWITCHES.len() as u8 {
+            let mut k = KeySettings {
+                actuation: 3400,
+                rapid_trigger: true,
+                press: 2350,
+                bottom_deadzone: 1000,
+                ..Default::default()
+            };
+            k.set_switch(switch, 60_000);
+            assert_eq!(k.travel(), MIN_TRAVEL.max(SWITCHES[switch as usize].travel - MAX_SPACER));
+            let ceiling = k.travel() - k.bottom_deadzone;
+            assert!(k.actuation < ceiling && k.press < ceiling, "{k:?}");
+        }
+    }
+
+    #[test]
+    fn a_lista_da_tela_tem_todos_uma_vez() {
+        let mut ids = LISTED.to_vec();
+        ids.sort();
+        assert_eq!(ids, (0..SWITCHES.len() as u8).collect::<Vec<_>>());
     }
 
     #[test]

@@ -6,9 +6,11 @@ use model::{KeySettings, KEYS, SWITCHES};
 use device::Firmware;
 
 use crate::{
-    studio::{explain, version, Calibration, Field, Keyboard, Page, Studio, COUNT},
+    drawing::switch_side,
+    icons::Icon,
+    studio::{explain, version, Calibration, Field, Keyboard, Moving, Page, Studio, COUNT},
     theme as t,
-    widgets::{button, card, card_title, fact, heading, label, mm, notice, switch_drawing, text, toggle, Tone},
+    widgets::{button, card, card_title, fact, heading, label, mm, notice, text, toggle, Tone},
 };
 
 const ACTUATION_HELP: &str = "Distância que a tecla precisa descer para ser acionada.";
@@ -36,6 +38,7 @@ impl Studio {
             Page::Actuation => self.actuation(cx),
             Page::Rapid => self.rapid(cx),
             Page::Switches => self.switches(cx),
+            Page::Calibration => row().child(self.calibration_card(cx)).child(self.calibration_help()),
             Page::General => self.general(cx),
             Page::Profiles => self.profiles(cx),
             Page::Remap => self.remap_screen(cx),
@@ -46,7 +49,6 @@ impl Studio {
 
     fn quick(&self, cx: &mut Context<Self>) -> Div {
         let enabled = self.selection_editable();
-        let performance = self.profile.performance;
         row()
             .child(
                 self.selectable(
@@ -64,40 +66,11 @@ impl Studio {
                         .child(self.sensitivity(cx)),
                 ),
             )
-            .child(
-                card()
-                    .child(card_title(
-                        "Modo Desempenho",
-                        None,
-                        Some(toggle("desempenho", performance, self.is_demo(), !self.is_demo()).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.change(|this| this.profile.performance = !this.profile.performance);
-                                cx.notify();
-                            },
-                        ))),
-                    ))
-                    .child(paragraph("Dá prioridade à leitura das teclas e desliga os efeitos de luz."))
-                    .child(div().flex_1())
-                    .child(notice(if self.is_own() {
-                        "Este firmware já funciona assim: ele não tem efeitos de luz."
-                    } else {
-                        "Depende do firmware novo. No firmware original, este controle ficará desativado."
-                    })),
-            )
+            .child(self.deadzones(cx))
     }
 
     fn actuation(&self, cx: &mut Context<Self>) -> Div {
         let enabled = self.selection_editable();
-        let deadzone = |name: &'static str, field: Field, cx: &mut Context<Self>| {
-            div().flex().flex_col().gap(px(6.)).mb(px(14.)).child(label(name)).child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(self.slider(field, 150., enabled, cx))
-                    .child(self.number(field, enabled, cx)),
-            )
-        };
         row()
             .child(
                 self.selectable(
@@ -109,21 +82,34 @@ impl Studio {
                         .child(self.actuation_control(enabled, cx)),
                 ),
             )
-            .child(
-                self.selectable(
-                    column()
-                        .child(card_title("Deadzones", Some(DEADZONE_HELP), None))
-                        .child(paragraph("Evita acionar sem querer no topo e soltar sem querer no fundo."))
-                        .child(deadzone("NO TOPO", Field::TopDeadzone, cx))
-                        .child(deadzone("NO FUNDO", Field::BottomDeadzone, cx))
-                        .child(div().flex_1())
-                        .child(notice(self.deadzone_warning())),
-                ),
-            )
+            .child(self.deadzones(cx))
             .child(match self.keyboard_data() {
                 Some(keyboard) => self.live(keyboard),
                 None => self.simulation(cx),
             })
+    }
+
+    fn deadzones(&self, cx: &mut Context<Self>) -> Div {
+        let enabled = self.selection_editable();
+        let line = |name: &'static str, field: Field, cx: &mut Context<Self>| {
+            div().flex().flex_col().gap(px(6.)).mb(px(14.)).child(label(name)).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(self.slider(field, 150., enabled, cx))
+                    .child(self.number(field, enabled, cx)),
+            )
+        };
+        self.selectable(
+            column()
+                .child(card_title("Deadzones", Some(DEADZONE_HELP), None))
+                .child(paragraph("Evita acionar sem querer no topo e soltar sem querer no fundo."))
+                .child(line("NO TOPO", Field::TopDeadzone, cx))
+                .child(line("NO FUNDO", Field::BottomDeadzone, cx))
+                .child(div().flex_1())
+                .child(notice(self.deadzone_warning())),
+        )
     }
 
     /// O firmware original troca a deadzone do fundo em apertos rápidos. Ver
@@ -172,6 +158,7 @@ impl Studio {
             return body.child(paragraph("Aperte uma tecla no teclado para ver até onde ela desce."));
         };
         let depth = keyboard.depths[index];
+        let shown = self.glide(Moving::Live, depth as f32).round() as u16;
         let steps = match self.is_own() {
             true => "Dentro da folga do fundo, a tecla marca o curso inteiro.",
             false => "O teclado envia a profundidade em passos de cerca de 0,10 mm.",
@@ -181,14 +168,14 @@ impl Studio {
                 .flex()
                 .items_center()
                 .gap(px(20.))
-                .child(self.depth_bar(self.profile.settings.keys[index], depth, depth > 0, HEIGHT))
+                .child(self.depth_bar(self.profile.settings.keys[index], shown, depth > 0, HEIGHT))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(4.))
                         .child(label(format!("TECLA {}", KEYS[index].label.to_uppercase())).text_color(t::accent()))
-                        .child(heading(format!("{} mm", mm(depth)), 24.))
+                        .child(heading(format!("{} mm", mm(shown)), 24.))
                         .child(text(format!("Ponto mais fundo: {} mm", mm(deepest)), 13.))
                         .child(text("Amarelo: atuação", 12.).mt(px(12.)).text_color(t::text_muted()))
                         .child(text("Vermelho: deadzones", 12.).text_color(t::text_muted())),
@@ -334,15 +321,6 @@ impl Studio {
             ))
     }
 
-    /// Switch das teclas selecionadas, ou de todas sem seleção.
-    fn common_switch(&self) -> Option<u8> {
-        let all = !self.has_selection();
-        let mut chosen =
-            self.selected.iter().zip(&self.profile.settings.keys).filter(|(on, _)| **on || all).map(|(_, k)| k.switch);
-        let first = chosen.next()?;
-        chosen.all(|s| s == first).then_some(first)
-    }
-
     fn switch_name(&self) -> String {
         let first = self.profile.settings.keys[0].switch;
         if self.profile.settings.keys.iter().any(|k| k.switch != first) {
@@ -352,63 +330,21 @@ impl Studio {
         format!("{} {}", switch.brand, switch.name)
     }
 
-    fn switches(&self, cx: &mut Context<Self>) -> Div {
-        if self.is_akko() {
-            return row()
-                .child(
-                    card()
-                        .child(card_title("Switch instalado", None, None))
-                        .child(paragraph("O firmware original não tem perfil para os Lekker Tikken."))
-                        .child(fact("Curso real do Lekker Tikken", "4,00 mm"))
-                        .child(fact("Curso na escala do teclado", format!("{} mm", mm(self.travel()))))
-                        .child(div().flex_1())
-                        .child(notice(
-                            "Os milímetros mostrados seguem a escala do teclado, e não o curso real do switch.",
-                        )),
-                )
-                .child(self.calibration_card(cx));
-        }
-        let (common, enabled) = (self.common_switch(), self.can_edit());
-        let tiles = SWITCHES.iter().enumerate().map(|(i, s)| {
-            let chosen = common == Some(i as u8);
-            div()
-                .id(("switch", i))
-                .debug_selector(|| format!("switch-{i}"))
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .w(px(104.))
-                .h(px(78.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(if chosen { t::accent() } else { t::overlay() })
-                .child(text(s.brand, 11.).text_color(t::text_muted()))
-                .child(text(s.name, 13.).font_weight(t::SEMIBOLD).text_color(t::text_strong()).whitespace_nowrap())
-                .child(text(format!("{} mm", mm(s.travel)), 12.))
-                .when(!enabled, |el| el.opacity(0.4))
-                .when(enabled, |el| {
-                    el.cursor_pointer().hover(|s| s.bg(t::overlay_weak())).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.choose_switch(i as u8);
-                            cx.notify();
-                        },
-                    ))
-                })
-        });
-        let estimated = common.is_none_or(|s| !SWITCHES[s as usize].measured);
-        row()
-            .child(
-                card()
-                    .child(card_title("Switch instalado", None, None))
-                    .child(paragraph("Define a curva usada para converter a leitura em milímetros."))
-                    .child(div().flex().flex_wrap().gap(px(8.)).children(tiles))
-                    .child(div().flex_1())
-                    .when(estimated, |el| {
-                        el.child(notice("Lekker Tikken: escala estimada. A curva ainda não foi medida nesta placa."))
-                    }),
-            )
-            .child(self.calibration_card(cx))
+    fn calibration_help(&self) -> Div {
+        let body = card().child(card_title("Quando calibrar", None, None));
+        let spaced = self.profile.settings.keys.iter().filter(|k| k.spacer > 0).count();
+        body.child(paragraph(
+            "Depois de trocar um switch, pôr ou tirar um espaçador, ou se o fundo não marcar o curso inteiro.",
+        ))
+        .child(fact("Switch", self.switch_name()))
+        .child(fact("Teclas com espaçador", spaced.to_string()))
+        .child(div().flex_1())
+        .when(self.is_akko(), |el| {
+            el.child(notice(format!(
+                "Este firmware usa a escala dele, de {} mm, e não o curso real do switch.",
+                mm(self.travel())
+            )))
+        })
     }
 
     fn calibration_card(&self, cx: &mut Context<Self>) -> Div {
@@ -540,16 +476,72 @@ impl Studio {
     }
 
     fn actuation_control(&self, enabled: bool, cx: &mut Context<Self>) -> Div {
-        let travel = self.travel() as f32;
-        let pressed = self.value(Field::Actuation).map_or(0.4, |v| v as f32 / travel);
+        const HEIGHT: f32 = 92.;
+        let (key, depth) = self.feedback();
+        let travel = key.travel() as f32;
+        let share = |um: f32| (um / travel).clamp(0., 1.);
+        let shown = self.glide(Moving::Depth, depth as f32);
+        let deep = share(shown);
+        let active = depth > 0 && depth >= key.actuation;
+        let bar = div()
+            .relative()
+            .flex_none()
+            .w(px(76.))
+            .h(px(HEIGHT))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(-1.))
+                    .top(px(HEIGHT * share(key.actuation as f32) - 6.))
+                    .child(Icon::Right.view(12.).text_color(t::accent())),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(13.))
+                    .w(px(13.))
+                    .h_full()
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(t::overlay_strong())
+                    .bg(t::sunken())
+                    .overflow_hidden()
+                    .child(div().w_full().h(relative(deep)).bg(if active { t::accent() } else { t::text_muted() })),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(27.))
+                    .top(px(HEIGHT * deep - 8.))
+                    .flex()
+                    .items_center()
+                    .child(Icon::Pointer.view(9.).text_color(t::text_muted()))
+                    .child(
+                        text(format!("{}mm", mm(shown.round() as u16)), 11.)
+                            .whitespace_nowrap()
+                            .font_weight(t::SEMIBOLD),
+                    ),
+            );
+        let hint = if self.is_demo() {
+            "Conecte o teclado para testar o ponto de atuação."
+        } else {
+            "Pressione uma tecla para testar o ponto de atuação."
+        };
         div()
             .flex()
-            .items_center()
-            .gap(px(24.))
-            .child(switch_drawing(pressed))
-            .child(div().w(px(24.)))
-            .child(self.slider(Field::Actuation, 100., enabled, cx))
-            .child(self.number(Field::Actuation, enabled, cx))
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(switch_side(deep))
+                    .child(bar)
+                    .child(self.slider(Field::Actuation, HEIGHT, enabled, cx))
+                    .child(self.number(Field::Actuation, enabled, cx)),
+            )
+            .child(text("FEEDBACK VISUAL", 13.).mt(px(18.)).font_weight(t::BOLD))
+            .child(text(hint, 13.))
     }
 
     fn rapid_on(&self) -> bool {

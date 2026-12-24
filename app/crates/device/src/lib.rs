@@ -18,7 +18,7 @@ pub use backup::Backup;
 pub use keyboard::{Calibrate, KeyEvent, Keyboard};
 pub use own::{Exchange, Own};
 pub use proto_akko::ProfileIndex;
-pub use proto_hmk::PRESSES;
+pub use proto_hmk::{OLD_SWITCHES, PRESSES};
 pub use snapshot::{Akko, Firmware, Snapshot, NOMINAL_TRAVEL};
 pub use usb::{Usb, UsbKeyboard, UsbLink};
 pub use worker::{spawn, Command, Connection, Event, Problem, Stage, Writer};

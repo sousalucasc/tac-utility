@@ -4,6 +4,7 @@ use gpui::{div, prelude::*, px, ClickEvent, Context, Div, MouseButton, MouseDown
 use model::{Binding, Layer, CATALOG, KEYS};
 
 use crate::{
+    icons::Icon,
     studio::Studio,
     theme as t,
     widgets::{button, card, card_title, fact, heading, label, notice, text, Tone},
@@ -46,7 +47,7 @@ fn layer_name(layer: Layer) -> &'static str {
 }
 
 /// Ignora maiúsculas e acentos, para "espaco" achar "Espaço".
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let fold = |c: char| match c {
         'á' | 'à' | 'â' | 'ã' => 'a',
         'é' | 'ê' => 'e',
@@ -169,19 +170,22 @@ impl Studio {
             .child(div().flex().items_center().justify_between().child(text(changed, 13.)).child(reset_all))
     }
 
-    fn catalog(&self, cx: &mut Context<Self>) -> Div {
+    /// Campo de busca e o que está escrito nele.
+    pub fn search_field(&self, placeholder: &'static str, cx: &mut Context<Self>) -> (Stateful<Div>, String) {
         let typing = self.searching();
-        let query = typing.unwrap_or(&self.search);
+        let query = typing.unwrap_or(&self.search).to_string();
         let (shown, color) = match (typing, query.is_empty()) {
             (Some(value), _) => (format!("{value}|"), t::text_strong()),
-            (None, true) => ("Buscar uma tecla".to_string(), t::text_muted()),
-            (None, false) => (query.to_string(), t::text_strong()),
+            (None, true) => (placeholder.to_string(), t::text_muted()),
+            (None, false) => (query.clone(), t::text_strong()),
         };
         let field = div()
             .id("busca")
+            .debug_selector(|| "busca".into())
             .flex()
             .flex_none()
             .items_center()
+            .gap(px(8.))
             .h(px(40.))
             .px(px(12.))
             .rounded(px(6.))
@@ -189,6 +193,7 @@ impl Studio {
             .border_color(if typing.is_some() { t::accent() } else { t::overlay() })
             .bg(t::sunken())
             .cursor_text()
+            .child(Icon::Search.view(16.).text_color(t::text()))
             .child(text(shown, 14.).text_color(color))
             .on_mouse_down(
                 MouseButton::Left,
@@ -199,7 +204,12 @@ impl Studio {
                     cx.notify();
                 }),
             );
-        let found = search(query);
+        (field, query)
+    }
+
+    fn catalog(&self, cx: &mut Context<Self>) -> Div {
+        let (field, query) = self.search_field("Buscar uma tecla", cx);
+        let found = search(&query);
         let nothing = found.is_empty();
         let mut id = 0;
         let mut sections = Vec::new();

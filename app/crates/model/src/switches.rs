@@ -1,0 +1,70 @@
+//! Gerado por firmware/nucleo/gerar_curvas.py. Não edite.
+
+use crate::Switch;
+
+/// Na ordem dos índices gravados no teclado.
+#[rustfmt::skip]
+pub const SWITCHES: &[Switch] = &[
+    Switch { brand: "Wooting", name: "Lekker Tikken", travel: 4000, measured: false, published: true, housing: 0x8C8E91, stem: 0x63B79F },
+    Switch { brand: "Gateron", name: "Genérico", travel: 3500, measured: true, published: true, housing: 0xC9CCD0, stem: 0xECEDEF },
+    Switch { brand: "Kailh", name: "Magnetic Jade", travel: 3550, measured: true, published: true, housing: 0x6FA08F, stem: 0x9CCBB6 },
+    Switch { brand: "TTC", name: "KOM (King)", travel: 3450, measured: true, published: true, housing: 0x5B3A5C, stem: 0x8E2338 },
+    Switch { brand: "Ketai", name: "Ketai", travel: 3500, measured: true, published: true, housing: 0xA8A9AC, stem: 0xD6D7DA },
+    Switch { brand: "Akko", name: "Astrolink", travel: 3500, measured: true, published: true, housing: 0x6A4E36, stem: 0x2F4778 },
+    Switch { brand: "Outros", name: "Magnetic White", travel: 3500, measured: true, published: true, housing: 0xD4D6D9, stem: 0xF2F3F4 },
+    Switch { brand: "TTC", name: "Uranus", travel: 3450, measured: true, published: true, housing: 0x8C93A8, stem: 0x5C6FA8 },
+    Switch { brand: "Wooting", name: "Lekker V1/V2", travel: 4000, measured: false, published: true, housing: 0xB9BBBE, stem: 0x63B79F },
+    Switch { brand: "Gateron", name: "Jade", travel: 3500, measured: false, published: true, housing: 0x8FAFA3, stem: 0xC4CBC8 },
+    Switch { brand: "Gateron", name: "Jade Air", travel: 3500, measured: false, published: true, housing: 0x9AA3B8, stem: 0xC7CBDA },
+    Switch { brand: "Gateron", name: "Jade Attraction", travel: 3200, measured: false, published: true, housing: 0x3F8A8F, stem: 0x8FC0C6 },
+    Switch { brand: "Gateron", name: "Jade Delta", travel: 3500, measured: false, published: true, housing: 0x1B2524, stem: 0x1F6B52 },
+    Switch { brand: "Gateron", name: "Jade Dragon", travel: 3200, measured: false, published: true, housing: 0x24603A, stem: 0x7FB07F },
+    Switch { brand: "Gateron", name: "Jade Emerald", travel: 3500, measured: false, published: true, housing: 0x5E9478, stem: 0xA9C48F },
+    Switch { brand: "Gateron", name: "Jade Gaming", travel: 3500, measured: false, published: true, housing: 0x7FA898, stem: 0x8FBFA9 },
+    Switch { brand: "Gateron", name: "Jade Max", travel: 3500, measured: false, published: true, housing: 0xA6A7B0, stem: 0xD8C3B4 },
+    Switch { brand: "Gateron", name: "Jade Pro", travel: 3500, measured: false, published: true, housing: 0x7FA596, stem: 0xB9C6C1 },
+    Switch { brand: "Gateron", name: "Jade Ruby", travel: 3500, measured: false, published: true, housing: 0x9E1F24, stem: 0xC9A2A0 },
+    Switch { brand: "Gateron", name: "Jade Ultra", travel: 3200, measured: false, published: true, housing: 0x7DAA9F, stem: 0xDDE3E1 },
+    Switch { brand: "Gateron", name: "Green Dragon", travel: 3500, measured: false, published: false, housing: 0x3D8A1E, stem: 0x7DB33F },
+    Switch { brand: "Gateron", name: "KS-20 Dual-rail Orange", travel: 4100, measured: false, published: true, housing: 0xB4AFA9, stem: 0xE0A84A },
+    Switch { brand: "Gateron", name: "Spark", travel: 3500, measured: false, published: false, housing: 0x7A2A12, stem: 0xC0561F },
+    Switch { brand: "TTC x Wooting", name: "KOM RGB", travel: 3400, measured: false, published: true, housing: 0xB5BAB9, stem: 0x2E7D66 },
+    Switch { brand: "TTC x Wooting", name: "KOM POM", travel: 3400, measured: false, published: true, housing: 0xA9AFAE, stem: 0x2E7D66 },
+    Switch { brand: "TTC", name: "KOM RGB", travel: 3400, measured: false, published: true, housing: 0xB9A9AC, stem: 0x8E2338 },
+    Switch { brand: "TTC", name: "KOM POM", travel: 3400, measured: false, published: true, housing: 0x7D4A9A, stem: 0x4A4048 },
+    Switch { brand: "TTC", name: "KOM Flip", travel: 3500, measured: false, published: true, housing: 0xA59C98, stem: 0x5A3CB4 },
+    Switch { brand: "TTC", name: "Horse", travel: 3450, measured: false, published: true, housing: 0x8D8E90, stem: 0x6E7073 },
+    Switch { brand: "TTC", name: "Lite KOM", travel: 3500, measured: false, published: false, housing: 0x9EA0A3, stem: 0xC9CBCE },
+    Switch { brand: "TTC", name: "Pro KOM", travel: 3400, measured: false, published: true, housing: 0xB0A8AA, stem: 0xD9D5D6 },
+    Switch { brand: "GEON", name: "Raw HE", travel: 3400, measured: false, published: true, housing: 0xA3A6AB, stem: 0xCFD1D4 },
+    Switch { brand: "GEON", name: "Raptor HE V2", travel: 3400, measured: false, published: true, housing: 0x6E2411, stem: 0x1A1A1C },
+    Switch { brand: "Everglide", name: "Wukong", travel: 3400, measured: false, published: true, housing: 0x9DA1A8, stem: 0xC9CCD2 },
+    Switch { brand: "Glorious", name: "Raptor HE", travel: 4000, measured: false, published: true, housing: 0x8E9092, stem: 0x86AB3A },
+    Switch { brand: "GravaStar", name: "UFO", travel: 3500, measured: false, published: true, housing: 0x4A3590, stem: 0x8274D8 },
+    Switch { brand: "HMX", name: "Gamer Fuel", travel: 3300, measured: false, published: true, housing: 0x56702E, stem: 0xA8323A },
+    Switch { brand: "KeyTok", name: "Nova", travel: 3500, measured: false, published: false, housing: 0x8E8A84, stem: 0x57457E },
+    Switch { brand: "TTC x YF x MelGeek", name: "Zero35", travel: 3500, measured: false, published: false, housing: 0x8A8F9C, stem: 0xB9BDC8 },
+    Switch { brand: "MMD", name: "C1", travel: 3500, measured: false, published: false, housing: 0xABA9A4, stem: 0xD3D0C8 },
+    Switch { brand: "Neo", name: "Lavender HE", travel: 3800, measured: false, published: true, housing: 0x7A589C, stem: 0xA98AC6 },
+    Switch { brand: "OFF Studio & TNT", name: "Six Realms HiFi", travel: 3500, measured: false, published: false, housing: 0x9A4A17, stem: 0x1D1B1A },
+    Switch { brand: "OwLab", name: "Ti HE", travel: 3400, measured: false, published: true, housing: 0x6B5A50, stem: 0xB59A84 },
+    Switch { brand: "PHYLINA", name: "ThunderFlash", travel: 3500, measured: false, published: false, housing: 0x85888C, stem: 0xB4B7BA },
+    Switch { brand: "HMX x Squashy Boy", name: "SquisHE", travel: 3400, measured: false, published: true, housing: 0xB98434, stem: 0xD3CEC4 },
+    Switch { brand: "UGAMING", name: "Mount Tai HE", travel: 3500, measured: false, published: true, housing: 0x7F858E, stem: 0x59616E },
+    Switch { brand: "UGAMING", name: "Mount Tai GT HE", travel: 3400, measured: false, published: true, housing: 0x7F8389, stem: 0xA5A9AF },
+    Switch { brand: "UGAMING", name: "Berserk", travel: 3500, measured: false, published: false, housing: 0x85888C, stem: 0xBDBFC2 },
+    Switch { brand: "Unionwell", name: "BingYao (Ice Shine)", travel: 3200, measured: false, published: true, housing: 0x4C76B8, stem: 0xB8C6DE },
+    Switch { brand: "Unionwell", name: "Xueyao (Snow Shine)", travel: 3500, measured: false, published: false, housing: 0xA5A29C, stem: 0xCBC6BC },
+    Switch { brand: "Urion", name: "Ice Ultra / Extreme", travel: 3500, measured: false, published: false, housing: 0xB9BBBE, stem: 0xE1E3E5 },
+    Switch { brand: "Wuque Studio", name: "Dash", travel: 3500, measured: false, published: true, housing: 0x3F7A60, stem: 0x7A5490 },
+    Switch { brand: "Wuque Studio", name: "Diamond", travel: 3500, measured: false, published: true, housing: 0x8496A8, stem: 0xC9D3DC },
+    Switch { brand: "Wuque Studio", name: "Flux", travel: 3500, measured: false, published: true, housing: 0xC97F9F, stem: 0xD8D79A },
+];
+
+/// Ordem em que aparecem na tela.
+#[rustfmt::skip]
+pub const LISTED: &[u8] = &[
+    8, 0, 1, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 3,
+    25, 26, 27, 28, 29, 30, 7, 31, 32, 5, 33, 34, 35, 36, 2, 4, 37, 38, 39, 40,
+    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 6,
+];

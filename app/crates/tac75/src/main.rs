@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod drawing;
 mod firmware;
 mod icons;
 mod keyboard;
@@ -7,6 +8,7 @@ mod profiles;
 mod remap;
 mod screens;
 mod studio;
+mod switches;
 #[cfg(test)]
 mod tests;
 mod theme;

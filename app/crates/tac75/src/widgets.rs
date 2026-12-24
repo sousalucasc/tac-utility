@@ -173,51 +173,6 @@ pub fn help_icon(id: &'static str, message: &'static str) -> Stateful<Div> {
         .tooltip(tooltip(message))
 }
 
-/// Desenho próprio do switch, com a haste na profundidade indicada (0 a 1).
-pub fn switch_drawing(pressed: f32) -> Div {
-    let drop = 18. * pressed.clamp(0., 1.);
-    let body = t::text().opacity(0.35);
-    div()
-        .relative()
-        .flex_none()
-        .w(px(92.))
-        .h(px(104.))
-        .child(div().absolute().left(px(33.)).top(px(2. + drop)).w(px(26.)).h(px(44.)).rounded(px(4.)).bg(t::stem()))
-        .child(
-            div()
-                .absolute()
-                .left(px(20.))
-                .top(px(26. + drop))
-                .w(px(52.))
-                .h(px(18.))
-                .rounded(px(3.))
-                .bg(t::stem().opacity(0.75)),
-        )
-        .child(div().absolute().left(px(12.)).top(px(30.)).w(px(68.)).h(px(24.)).rounded(px(6.)).bg(body))
-        .child(
-            div()
-                .absolute()
-                .left(px(4.))
-                .top(px(52.))
-                .w(px(84.))
-                .h(px(32.))
-                .rounded(px(5.))
-                .bg(t::text().opacity(0.55)),
-        )
-        .children((0..4).map(|i| {
-            div()
-                .absolute()
-                .left(px(34.))
-                .top(px(56. + 6. * i as f32))
-                .w(px(24.))
-                .h(px(2.))
-                .rounded_full()
-                .bg(t::raised())
-        }))
-        .child(div().absolute().left(px(14.)).top(px(84.)).w(px(6.)).h(px(16.)).rounded(px(2.)).bg(body))
-        .child(div().absolute().left(px(72.)).top(px(84.)).w(px(6.)).h(px(16.)).rounded(px(2.)).bg(body))
-}
-
 /// Micrômetros como "1,60".
 pub fn mm(um: model::Um) -> String {
     format!("{:.2}", um as f32 / 1000.).replace('.', ",")

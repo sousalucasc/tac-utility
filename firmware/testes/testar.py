@@ -4,6 +4,8 @@ import csv
 import struct
 import sys
 import time
+import zlib
+from pathlib import Path
 
 from emulador import (
     APP,
@@ -566,6 +568,84 @@ def test_tudo_que_se_grava_volta():
         assert not board.errors, board.errors
         board = ready(boot(flash, fast=True))
         assert bytes(board.uc.mem_read(SYM["wl_cache"], 0x4000)) == cache, f"rodada {boots}"
+
+
+def set_key(board, key, switch, spacer=0, actuation=1600, profile=0):
+    """Ajuste de uma tecla. `spacer` em passos de 0,05 mm."""
+    config = struct.pack("<5H4B", actuation, 0, 150, 400, 400, 0, 0, switch, spacer)
+    return board.command(131, profile, KEYS[key], 1, *config)[0] == 131
+
+
+def bottom_out(board, key, span):
+    move(board, KEYS[key], REST + span, 8)
+    board.ticks(20)
+    depth = key_state(board, KEYS[key])[3]
+    move(board, KEYS[key], REST, 8)
+    board.ticks(20)
+    return depth
+
+
+def test_switches_misturados():
+    """Cada tecla usa o curso do seu switch, também depois de desligar."""
+    flash = new_flash()
+    board = ready(boot(flash))
+    board.command(65)
+    travels = {"Q": (0, 4000), "W": (11, 3200), "E": (21, 4100), "R": (40, 3800), "T": (36, 3300), "Y": (53, 3500)}
+    for key, (switch, _) in travels.items():
+        assert set_key(board, key, switch), key
+    assert not set_key(board, "U", 54), "switch que não existe"
+    assert not set_key(board, "U", 11, actuation=3100), "atuação depois do fundo deste switch"
+    for again in range(2):
+        for key, (_, travel) in travels.items():
+            assert bottom_out(board, key, SPAN) == travel, (again, key)
+        board.off()
+        board = ready(boot(flash, fast=True))
+
+
+def test_espacador():
+    """Com 1 mm de espaçador, a tecla para antes e o fundo passa a ser 3 mm."""
+    flash = new_flash()
+    board = ready(boot(flash))
+    board.command(65)
+    assert not set_key(board, "M", 0, 41), "deixaria menos de 2 mm"
+    assert set_key(board, "M", 0, 20)
+    m, short = KEYS["M"], 430
+    # Sem calibrar de novo, a tecla ainda funciona, só não marca o fundo.
+    assert 1600 < bottom_out(board, "M", short) < 3000
+    board.keys_sent.clear()
+    board.command(66)
+    press(board, m, short + 40, short)
+    assert (board.command(67)[1 + m // 2] >> m % 2 * 4) & 15 == 1, "o aperto mais curto vale"
+    assert board.command(68)[0] == 68
+    assert bottom_out(board, "M", short) == 3000
+    assert [on for on, _ in board.keys_sent] == [True, False]
+    # Outra tecla, com o mesmo aperto curto e sem espaçador, não chega ao fundo.
+    assert bottom_out(board, "N", short) < 3500
+
+    # Tirar o espaçador não pode deixar a tecla muda até a próxima calibração.
+    assert set_key(board, "M", 0)
+    board.keys_sent.clear()
+    assert bottom_out(board, "M", SPAN) == 4000
+    assert [on for on, _ in board.keys_sent] == [True, False]
+
+
+def test_vem_da_versao_anterior():
+    """Ajustes, calibração e perfis gravados pela 1.03 continuam na versão nova.
+
+    `memoria-1.03.z` é a flash a partir de 0x08027000, escrita pela 1.03 rodando
+    neste mesmo teclado virtual.
+    """
+    flash = new_flash()
+    flash[CONFIRM - FLASH :] = zlib.decompress((Path(__file__).parent / "memoria-1.03.z").read_bytes())
+    board = ready(boot(flash))
+    assert board.command(0)[1:3] == b"\x04\x01"
+    changed = struct.pack("<5H4B", 1230, 100, 200, 300, 250, 1, 1, 3, 0)
+    for profile in range(4):
+        for key in ("K", "Z"):
+            assert bytes(board.command(130, profile, KEYS[key])[1:15]) == changed, (profile, key)
+    m = key_state(board, KEYS["M"])
+    assert 610 <= m[2] - m[1] <= 627, "a calibração guiada continua"
+    assert bottom_out(board, "K", SPAN) == 3450
 
 
 def test_cabe_no_espaco():

@@ -10,9 +10,11 @@ use model::{Binding, KeySettings, Layer, Map, Settings, GENERIC_SWITCH, KEYS, SW
 
 use crate::Snapshot;
 
-const HEADER: &str = "slot,atuacao_um,rapid_trigger,aperta_um,solta_um,topo_um,fundo_um,continuo,switch";
-/// Antes do firmware próprio não havia contínuo nem switch.
-const OLD_HEADER: &str = "slot,atuacao_um,rapid_trigger,aperta_um,solta_um,topo_um,fundo_um";
+const HEADER: &str = "slot,atuacao_um,rapid_trigger,aperta_um,solta_um,topo_um,fundo_um,continuo,switch,espacador_um";
+/// Do firmware próprio até a versão 1.03.
+const NO_SPACER: &str = "slot,atuacao_um,rapid_trigger,aperta_um,solta_um,topo_um,fundo_um,continuo,switch";
+/// Do firmware da Akko, que não tem contínuo nem diz o switch.
+const AKKO_HEADER: &str = "slot,atuacao_um,rapid_trigger,aperta_um,solta_um,topo_um,fundo_um";
 const MAP_HEADER: &str = "camada,slot,tipo,a,b,c";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,7 +71,7 @@ pub fn export(dir: &Path, name: &str, settings: &Settings, own: bool) -> io::Res
 fn create(dir: &Path, name: &str, note: &str, settings: &Settings, own: bool) -> io::Result<Backup> {
     fs::create_dir_all(dir)?;
     // O firmware da Akko não sabe o switch: quem importa usa o que já tiver.
-    let mut text = format!("# TAC75 HE, {note}\n{}\n", if own { HEADER } else { OLD_HEADER });
+    let mut text = format!("# TAC75 HE, {note}\n{}\n", if own { HEADER } else { AKKO_HEADER });
     for (key, k) in KEYS.iter().zip(&settings.keys) {
         let rt = k.rapid_trigger as u8;
         let release = if k.split { k.release } else { k.press };
@@ -78,7 +80,7 @@ fn create(dir: &Path, name: &str, note: &str, settings: &Settings, own: bool) ->
             key.slot, k.actuation, k.press, k.top_deadzone, k.bottom_deadzone
         );
         if own {
-            text += &format!(",{},{}", k.continuous as u8, k.switch);
+            text += &format!(",{},{},{}", k.continuous as u8, k.switch, k.spacer);
         }
         text += "\n";
     }
@@ -115,25 +117,30 @@ pub fn load(path: &Path, current: Option<&Settings>) -> Option<Backup> {
         None => (text.as_str(), None),
     };
     let mut lines = travel.lines().skip(1);
-    let old = match lines.next()? {
-        HEADER => false,
-        OLD_HEADER => true,
-        _ => return None,
-    };
+    let header = lines.next()?;
+    if ![HEADER, NO_SPACER, AKKO_HEADER].contains(&header) {
+        return None;
+    }
     let index = |slot: u16| KEYS.iter().position(|k| k.slot as u16 == slot);
     let numbers = |line: &str| line.split(',').map(|v| v.parse::<u16>().ok()).collect::<Option<Vec<_>>>();
     let mut keys = [None; KEYS.len()];
     for line in lines {
         let mut fields = numbers(line)?;
         let key = index(*fields.first()?)?;
-        if old {
-            let switch = current.map_or(GENERIC_SWITCH, |c| c.keys[key].switch);
-            fields.extend([0, switch as u16]);
+        match header {
+            AKKO_HEADER => {
+                let (switch, spacer) =
+                    current.map_or((GENERIC_SWITCH, 0), |c| (c.keys[key].switch, c.keys[key].spacer));
+                fields.extend([0, switch as u16, spacer]);
+            }
+            NO_SPACER => fields.push(0),
+            _ => {}
         }
-        let [_, actuation, rt, press, release, top_deadzone, bottom_deadzone, continuous, switch] = fields[..] else {
+        let [_, actuation, rt, press, release, top_deadzone, bottom_deadzone, continuous, switch, spacer] = fields[..]
+        else {
             return None;
         };
-        keys[key] = Some(KeySettings {
+        let read = KeySettings {
             actuation,
             rapid_trigger: rt == 1,
             split: press != release,
@@ -143,7 +150,9 @@ pub fn load(path: &Path, current: Option<&Settings>) -> Option<Backup> {
             top_deadzone,
             bottom_deadzone,
             switch: ((switch as usize) < SWITCHES.len()).then_some(switch as u8)?,
-        });
+            spacer,
+        };
+        keys[key] = Some((spacer <= read.max_spacer()).then_some(read)?);
     }
     let keys: Vec<KeySettings> = keys.into_iter().collect::<Option<_>>()?;
     let [main, fn_layer] = match maps {

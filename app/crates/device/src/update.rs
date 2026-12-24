@@ -45,6 +45,9 @@ impl std::fmt::Debug for Image {
 
 impl Image {
     /// O firmware próprio que vem com o app.
+    /// Versão do firmware que vem com o app.
+    pub const OWN_VERSION: u16 = 0x0104;
+
     pub fn own() -> Self {
         let bytes = include_bytes!("../../../../firmware/pronto/tac75he.bin");
         Self::new(Target::Own, bytes).expect("a imagem que vem com o app é válida")

@@ -4,29 +4,10 @@
 
 #include "tecla.h"
 
-#define CURVE_COUNT 8
+#define CURVE_COUNT 7
+#define SWITCH_COUNT 54
 
 static const curve_t curves[CURVE_COUNT] = {
-    // Lekker Tikken, 4 mm. ESTIMADA: falta medir com calibres
-    {{
-        0, 74, 114, 149, 183, 229, 274, 320, 366, 411, 457, 486, 520, 566, 594, 629,
-        674, 709, 737, 766, 800, 829, 857, 891, 920, 949, 983, 1011, 1040, 1074, 1103, 1131,
-        1160, 1183, 1206, 1234, 1269, 1297, 1326, 1349, 1371, 1394, 1417, 1440, 1463, 1486, 1509, 1531,
-        1554, 1577, 1600, 1623, 1646, 1669, 1691, 1714, 1731, 1749, 1766, 1783, 1806, 1823, 1846, 1869,
-        1886, 1909, 1926, 1943, 1960, 1977, 2000, 2017, 2034, 2051, 2069, 2086, 2097, 2114, 2131, 2149,
-        2171, 2183, 2200, 2217, 2229, 2246, 2263, 2274, 2291, 2309, 2320, 2337, 2349, 2366, 2377, 2389,
-        2406, 2423, 2440, 2457, 2474, 2491, 2503, 2520, 2531, 2543, 2560, 2571, 2583, 2594, 2611, 2623,
-        2634, 2646, 2657, 2669, 2680, 2691, 2709, 2720, 2731, 2743, 2760, 2771, 2783, 2800, 2811, 2823,
-        2834, 2846, 2857, 2869, 2880, 2891, 2903, 2914, 2926, 2937, 2949, 2960, 2971, 2977, 2989, 3000,
-        3011, 3017, 3029, 3040, 3051, 3063, 3069, 3080, 3091, 3103, 3114, 3126, 3137, 3149, 3154, 3166,
-        3177, 3183, 3194, 3200, 3211, 3223, 3234, 3246, 3251, 3263, 3274, 3280, 3291, 3297, 3309, 3314,
-        3326, 3331, 3343, 3349, 3360, 3366, 3377, 3383, 3394, 3406, 3411, 3423, 3429, 3440, 3451, 3457,
-        3469, 3474, 3486, 3491, 3503, 3509, 3520, 3526, 3537, 3543, 3549, 3554, 3566, 3571, 3577, 3583,
-        3594, 3600, 3606, 3617, 3623, 3629, 3640, 3646, 3651, 3657, 3669, 3674, 3680, 3686, 3697, 3703,
-        3709, 3714, 3726, 3731, 3737, 3743, 3749, 3760, 3766, 3771, 3783, 3789, 3794, 3806, 3811, 3817,
-        3829, 3834, 3840, 3851, 3857, 3863, 3874, 3880, 3891, 3903, 3914, 3926, 3937, 3954, 3977, 4000,
-        4000,
-    }},
     // Curva 0 do firmware da Akko
     {{
         0, 65, 100, 130, 160, 200, 240, 280, 320, 360, 400, 425, 455, 495, 520, 550,
@@ -167,4 +148,61 @@ static const curve_t curves[CURVE_COUNT] = {
         3380, 3385, 3390, 3395, 3400, 3410, 3425, 3435, 3445, 3450, 3450, 3450, 3450, 3450, 3450, 3450,
         3450,
     }},
+};
+
+static const switch_t switches[SWITCH_COUNT] = {
+    {0, 4000}, // Wooting Lekker Tikken
+    {0, 3500}, // Gateron Genérico
+    {1, 3550}, // Kailh Magnetic Jade
+    {2, 3450}, // TTC KOM (King)
+    {3, 3500}, // Ketai Ketai
+    {4, 3500}, // Akko Astrolink
+    {5, 3500}, // Outros Magnetic White
+    {6, 3450}, // TTC Uranus
+    {0, 4000}, // Wooting Lekker V1/V2
+    {0, 3500}, // Gateron Jade
+    {0, 3500}, // Gateron Jade Air
+    {0, 3200}, // Gateron Jade Attraction
+    {0, 3500}, // Gateron Jade Delta
+    {0, 3200}, // Gateron Jade Dragon
+    {0, 3500}, // Gateron Jade Emerald
+    {0, 3500}, // Gateron Jade Gaming
+    {0, 3500}, // Gateron Jade Max
+    {0, 3500}, // Gateron Jade Pro
+    {0, 3500}, // Gateron Jade Ruby
+    {0, 3200}, // Gateron Jade Ultra
+    {0, 3500}, // Gateron Green Dragon
+    {0, 4100}, // Gateron KS-20 Dual-rail Orange
+    {0, 3500}, // Gateron Spark
+    {2, 3400}, // TTC x Wooting KOM RGB
+    {2, 3400}, // TTC x Wooting KOM POM
+    {2, 3400}, // TTC KOM RGB
+    {2, 3400}, // TTC KOM POM
+    {2, 3500}, // TTC KOM Flip
+    {2, 3450}, // TTC Horse
+    {2, 3500}, // TTC Lite KOM
+    {2, 3400}, // TTC Pro KOM
+    {0, 3400}, // GEON Raw HE
+    {0, 3400}, // GEON Raptor HE V2
+    {0, 3400}, // Everglide Wukong
+    {0, 4000}, // Glorious Raptor HE
+    {0, 3500}, // GravaStar UFO
+    {0, 3300}, // HMX Gamer Fuel
+    {0, 3500}, // KeyTok Nova
+    {0, 3500}, // TTC x YF x MelGeek Zero35
+    {0, 3500}, // MMD C1
+    {0, 3800}, // Neo Lavender HE
+    {0, 3500}, // OFF Studio & TNT Six Realms HiFi
+    {0, 3400}, // OwLab Ti HE
+    {0, 3500}, // PHYLINA ThunderFlash
+    {0, 3400}, // HMX x Squashy Boy SquisHE
+    {0, 3500}, // UGAMING Mount Tai HE
+    {0, 3400}, // UGAMING Mount Tai GT HE
+    {0, 3500}, // UGAMING Berserk
+    {0, 3200}, // Unionwell BingYao (Ice Shine)
+    {0, 3500}, // Unionwell Xueyao (Snow Shine)
+    {0, 3500}, // Urion Ice Ultra / Extreme
+    {0, 3500}, // Wuque Studio Dash
+    {0, 3500}, // Wuque Studio Diamond
+    {0, 3500}, // Wuque Studio Flux
 };

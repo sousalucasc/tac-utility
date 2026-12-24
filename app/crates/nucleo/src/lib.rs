@@ -32,6 +32,7 @@ pub struct State {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BottomCalibration {
     rest: u16,
+    floor: u16,
     minimum: u16,
     noise: u16,
     hold: u16,
@@ -44,34 +45,41 @@ pub struct BottomCalibration {
 }
 
 extern "C" {
-    fn curve_at(index: u8) -> *const c_void;
-    fn key_depth(curve: *const c_void, calibration: Calibration, reading: u16) -> u16;
+    fn switch_at(index: u8) -> *const c_void;
+    fn switch_travel(switch: *const c_void, spacer: u8) -> u16;
+    fn switch_depth(switch: *const c_void, spacer: u8, calibration: Calibration, reading: u16) -> u16;
     fn key_shown(config: *const Config, depth: u16, travel: u16) -> u16;
     fn key_update(state: *mut State, config: *const Config, depth: u16, travel: u16) -> bool;
     fn key_config_valid(config: *const Config, travel: u16) -> bool;
-    fn bottom_start(b: *mut BottomCalibration, rest: u16, minimum: u16, noise: u16, hold: u16);
+    fn bottom_start(b: *mut BottomCalibration, rest: u16, floor: u16, minimum: u16, noise: u16, hold: u16);
     fn bottom_feed(b: *mut BottomCalibration, reading: u16) -> bool;
     fn bottom_result(b: *const BottomCalibration) -> u16;
 }
 
-/// Curva de um tipo de switch.
+/// Um switch da tabela, com ou sem espaçador.
 #[derive(Clone, Copy)]
-pub struct Curve(*const c_void);
+pub struct Curve(*const c_void, u8);
 
 impl Curve {
     pub fn new(index: u8) -> Option<Self> {
-        // SAFETY: `curve_at` aceita qualquer índice e devolve nulo fora da tabela.
-        let curve = unsafe { curve_at(index) };
-        (!curve.is_null()).then_some(Curve(curve))
+        // SAFETY: `switch_at` aceita qualquer índice e devolve nulo fora da tabela.
+        let switch = unsafe { switch_at(index) };
+        (!switch.is_null()).then_some(Curve(switch, 0))
+    }
+
+    /// `units` de 0,05 mm.
+    pub fn with_spacer(self, units: u8) -> Self {
+        Curve(self.0, units)
     }
 
     pub fn depth(self, calibration: Calibration, reading: u16) -> u16 {
-        // SAFETY: o ponteiro veio de `curve_at`, não é nulo e aponta para constante.
-        unsafe { key_depth(self.0, calibration, reading) }
+        // SAFETY: o ponteiro veio de `switch_at`, não é nulo e aponta para constante.
+        unsafe { switch_depth(self.0, self.1, calibration, reading) }
     }
 
     pub fn travel(self) -> u16 {
-        self.depth(Calibration { rest: 0, bottom: 1000 }, 1000)
+        // SAFETY: idem.
+        unsafe { switch_travel(self.0, self.1) }
     }
 }
 
@@ -98,7 +106,7 @@ impl BottomCalibration {
     pub fn new(rest: u16, minimum: u16, noise: u16, hold: u16) -> Self {
         let mut b = BottomCalibration::default();
         // SAFETY: referência válida, com o mesmo formato da struct em C.
-        unsafe { bottom_start(&mut b, rest, minimum, noise, hold) };
+        unsafe { bottom_start(&mut b, rest, 500, minimum, noise, hold) };
         b
     }
 

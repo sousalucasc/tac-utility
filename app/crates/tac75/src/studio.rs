@@ -1,11 +1,11 @@
 //! Estado do app e moldura das telas.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use device::{
@@ -20,6 +20,7 @@ use gpui::{
 };
 use model::{
     Binding, History, KeyEngine, KeySettings, Layer, Map, Settings, Um, KEYS, MAX_DEADZONE, MAX_SENSITIVITY, MIN_STEP,
+    SPACER_STEP,
 };
 
 use crate::{
@@ -43,6 +44,7 @@ pub enum Page {
     Gamepad,
     General,
     Switches,
+    Calibration,
     Firmware,
     Help,
 }
@@ -59,7 +61,8 @@ impl Page {
             Page::Advanced => "Teclas Avançadas",
             Page::Gamepad => "Gamepad",
             Page::General => "Configurações gerais",
-            Page::Switches => "Switch e calibração",
+            Page::Switches => "Seletor de switches",
+            Page::Calibration => "Calibração",
             Page::Firmware => "Firmware",
             Page::Help => "Ajuda",
         }
@@ -77,6 +80,7 @@ impl Page {
             Page::Gamepad => Icon::Gamepad,
             Page::General => Icon::Gear,
             Page::Switches => Icon::Switch,
+            Page::Calibration => Icon::Bottom,
             Page::Firmware => Icon::Advanced,
             Page::Help => Icon::Help,
         }
@@ -84,7 +88,7 @@ impl Page {
 
     fn section(self) -> Section {
         match self {
-            Page::General | Page::Switches | Page::Firmware => Section::Settings,
+            Page::General | Page::Switches | Page::Calibration | Page::Firmware => Section::Settings,
             Page::Help => Section::Help,
             _ => Section::Keyboard,
         }
@@ -102,6 +106,7 @@ impl Page {
             | Page::Actuation
             | Page::Rapid
             | Page::Switches
+            | Page::Calibration
             | Page::General
             | Page::Profiles
             | Page::Firmware
@@ -122,7 +127,6 @@ enum Section {
 #[derive(Clone, PartialEq)]
 pub struct Profile {
     pub settings: Settings,
-    pub performance: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -132,6 +136,7 @@ pub enum Field {
     Release,
     TopDeadzone,
     BottomDeadzone,
+    Spacer,
     /// Profundidade da tecla simulada. Não faz parte do perfil.
     Simulation,
 }
@@ -171,6 +176,8 @@ pub struct Keyboard {
 
 struct Drag {
     field: Field,
+    /// Onde o mouse está no trilho. O valor anda em passos; o controle, não.
+    ratio: f32,
     before: Profile,
 }
 
@@ -194,6 +201,69 @@ const MAX_NAME: usize = 24;
 /// mesmo se o aperto parou no meio.
 const BOTTOM: Um = NOMINAL_TRAVEL - 250;
 
+/// O que desliza na tela até o valor atual, em vez de pular.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Moving {
+    Knob(Field),
+    /// Profundidade no visualizador da atuação.
+    Depth,
+    /// Profundidade no cartão "ao vivo".
+    Live,
+}
+
+impl Moving {
+    fn close_enough(self) -> f32 {
+        match self {
+            Moving::Knob(_) => 0.002,
+            Moving::Depth | Moving::Live => 2.,
+        }
+    }
+}
+
+/// Posições mostradas, que perseguem as verdadeiras a cada quadro.
+#[derive(Default)]
+struct Motion {
+    shown: RefCell<HashMap<Moving, f32>>,
+    /// Quanto da distância se anda neste quadro.
+    step: f32,
+    last: Option<Instant>,
+    unsettled: Cell<bool>,
+}
+
+impl Motion {
+    /// Tempo para andar uns 2/3 da distância.
+    const PACE: f32 = 0.035;
+
+    fn next_frame(&mut self) {
+        let now = Instant::now();
+        // Depois de uma pausa, o movimento começa agora, e não quando ela começou.
+        let elapsed = match self.last.replace(now) {
+            Some(last) if self.unsettled.get() => (now - last).as_secs_f32().min(0.05),
+            _ => 0.016,
+        };
+        // Nas imagens de captura há um quadro só.
+        self.step = if cfg!(feature = "captura") { 1. } else { 1. - (-elapsed / Self::PACE).exp() };
+        self.unsettled.set(false);
+    }
+
+    fn follow(&self, what: Moving, target: f32) -> f32 {
+        let mut shown = self.shown.borrow_mut();
+        let value = shown.entry(what).or_insert(target);
+        *value += (target - *value) * self.step;
+        if (target - *value).abs() < what.close_enough() {
+            *value = target;
+        } else {
+            self.unsettled.set(true);
+        }
+        *value
+    }
+
+    fn jump(&self, what: Moving, target: f32) -> f32 {
+        self.shown.borrow_mut().insert(what, target);
+        target
+    }
+}
+
 pub struct Studio {
     pub page: Page,
     pub profile: Profile,
@@ -204,6 +274,9 @@ pub struct Studio {
     /// Tecla escolhida na tela Remapear.
     pub remapping: Option<usize>,
     pub search: String,
+    /// Filtro do seletor de switches.
+    pub brand: Option<&'static str>,
+    pub brand_menu: bool,
     pub names: [String; 4],
     /// Onde os nomes ficam guardados. Vazio na demonstração.
     names_path: Option<PathBuf>,
@@ -216,6 +289,8 @@ pub struct Studio {
 
     pub engine: KeyEngine,
     pub update: Update,
+    /// A gravação partiu do firmware próprio, e não do da Akko.
+    pub was_own: bool,
     pub source: Source,
 
     /// Problema ao procurar o teclado, enquanto nada foi lido.
@@ -228,6 +303,7 @@ pub struct Studio {
     drag: Option<Drag>,
     edit: Option<Edit>,
     tracks: Rc<RefCell<HashMap<Field, Bounds<Pixels>>>>,
+    motion: Motion,
     pub focus: FocusHandle,
 }
 
@@ -236,7 +312,7 @@ impl Studio {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         cx.observe_window_activation(window, |this, window, _| this.window_active = window.is_window_active()).detach();
-        let demo = Profile { settings: Settings::default(), performance: false };
+        let demo = Profile { settings: Settings::default() };
         Studio {
             page: Page::Quick,
             profile: demo.clone(),
@@ -246,6 +322,8 @@ impl Studio {
             layer: Layer::Main,
             remapping: None,
             search: String::new(),
+            brand: None,
+            brand_menu: false,
             names: std::array::from_fn(|i| format!("Perfil {}", i + 1)),
             names_path: None,
             demo_profiles: std::array::from_fn(|_| demo.clone()),
@@ -255,6 +333,7 @@ impl Studio {
 
             engine: KeyEngine::default(),
             update: Update::Idle,
+            was_own: false,
             source: Source::Demo,
 
             problem: None,
@@ -266,6 +345,7 @@ impl Studio {
             drag: None,
             edit: None,
             tracks: Rc::default(),
+            motion: Motion::default(),
             focus,
         }
     }
@@ -341,7 +421,6 @@ impl Studio {
                 self.history = History::default();
                 self.problem = None;
                 self.profile.settings = snapshot.settings.clone();
-                self.profile.performance = false;
                 self.source = Source::Keyboard(Keyboard {
                     snapshot: *snapshot,
                     lost: None,
@@ -460,6 +539,7 @@ impl Studio {
 
     /// Começa a troca já confirmada na tela.
     pub fn install(&mut self) {
+        self.was_own = self.is_own();
         if !self.can_install() {
             return;
         }
@@ -718,29 +798,35 @@ impl Studio {
     }
 
     /// Só o firmware próprio usa a curva do switch escolhido.
-    pub fn can_choose_switch(&self) -> bool {
+    pub fn uses_switches(&self) -> bool {
         !self.is_akko()
     }
 
-    /// Troca o switch das teclas selecionadas ou, sem seleção, de todas.
+    /// A lista completa e o espaçador chegaram na versão 1.04.
+    pub fn all_switches(&self) -> bool {
+        self.keyboard_data().is_none_or(|k| k.snapshot.all_switches())
+    }
+
+    pub fn knows_switch(&self, index: u8) -> bool {
+        self.uses_switches() && (self.all_switches() || index < device::OLD_SWITCHES)
+    }
+
+    /// Troca o switch das teclas selecionadas.
     pub fn choose_switch(&mut self, index: u8) {
-        if !self.can_choose_switch() {
-            return;
+        if self.knows_switch(index) {
+            self.change_selected(|k| k.set_switch(index, k.spacer));
         }
-        let all = !self.has_selection();
-        self.change(|this| {
-            for (on, key) in this.selected.iter().zip(&mut this.profile.settings.keys) {
-                if *on || all {
-                    key.switch = index;
-                    *key = key.clamped(key.travel());
-                }
-            }
-        });
+    }
+
+    pub fn set_spacer(&mut self, spacer: Um) {
+        if self.all_switches() {
+            self.change_selected(|k| k.set_switch(k.switch, spacer));
+        }
     }
 
     /// Clicar no desenho escolhe teclas nesta tela.
     pub fn selecting(&self) -> bool {
-        self.page.uses_selection() || self.page == Page::Switches && self.can_choose_switch() && !self.is_calibrating()
+        self.page.uses_selection() || self.page == Page::Switches && self.uses_switches()
     }
 
     // Campos numéricos e controles deslizantes
@@ -751,6 +837,10 @@ impl Studio {
             Field::Actuation => (MIN_STEP, travel - MIN_STEP),
             Field::Press | Field::Release => (MIN_STEP, MAX_SENSITIVITY),
             Field::TopDeadzone | Field::BottomDeadzone => (0, MAX_DEADZONE),
+            Field::Spacer => {
+                let first = self.profile.settings.keys[0].max_spacer();
+                (SPACER_STEP, self.selection().map(KeySettings::max_spacer).min().unwrap_or(first))
+            }
             Field::Simulation => (0, travel),
         }
     }
@@ -762,6 +852,7 @@ impl Studio {
             Field::Release => self.common(|k| k.release),
             Field::TopDeadzone => self.common(|k| k.top_deadzone),
             Field::BottomDeadzone => self.common(|k| k.bottom_deadzone),
+            Field::Spacer => self.common(|k| k.spacer),
             Field::Simulation => Some(self.depth),
         }
     }
@@ -775,6 +866,7 @@ impl Studio {
             Field::Release => self.edit_selected(|k| k.release = value),
             Field::TopDeadzone => self.edit_selected(|k| k.top_deadzone = value),
             Field::BottomDeadzone => self.edit_selected(|k| k.bottom_deadzone = value),
+            Field::Spacer => self.edit_selected(|k| k.set_switch(k.switch, value)),
             Field::Simulation => {
                 self.depth = value;
                 let settings = self.simulated_key();
@@ -787,6 +879,27 @@ impl Studio {
     /// Tecla usada na simulação: a primeira selecionada.
     pub fn simulated_key(&self) -> KeySettings {
         *self.selection().next().unwrap_or(&self.profile.settings.keys[0])
+    }
+
+    /// Tecla e profundidade do visualizador, em µm: a última que se mexeu no
+    /// teclado ou, na demonstração, a simulada.
+    pub fn feedback(&self) -> (KeySettings, Um) {
+        let chosen = self.simulated_key();
+        // Arrastar a atuação mostra onde ela fica.
+        if self.drag.as_ref().is_some_and(|d| d.field == Field::Actuation) {
+            return (chosen, chosen.actuation);
+        }
+        match self.keyboard_data() {
+            Some(Keyboard { last: Some((key, _)), depths, .. }) if depths[*key] > 0 => {
+                (self.profile.settings.keys[*key], depths[*key])
+            }
+            Some(_) => (chosen, 0),
+            None => (chosen, self.depth),
+        }
+    }
+
+    pub fn glide(&self, what: Moving, target: f32) -> f32 {
+        self.motion.follow(what, target)
     }
 
     #[cfg(test)]
@@ -806,7 +919,14 @@ impl Studio {
             (position.x - track.origin.x) / track.size.width
         };
         let (min, max) = self.range(field);
-        let raw = min as f32 + ratio.clamp(0., 1.) * (max - min) as f32;
+        let ratio = ratio.clamp(0., 1.);
+        if let Some(drag) = &mut self.drag {
+            drag.ratio = ratio;
+            // Parte sempre do começo: passar por um valor não pode deixar marca
+            // nos outros ajustes, que ele empurra.
+            self.profile = drag.before.clone();
+        }
+        let raw = min as f32 + ratio * (max - min) as f32;
         self.set_value(field, (raw / 10.).round() as Um * 10);
     }
 
@@ -827,8 +947,15 @@ impl Studio {
         const KNOB: f32 = 16.;
         let vertical = Self::is_vertical(field);
         let (min, max) = self.range(field);
-        let ratio =
+        let value =
             self.value(field).map_or(0.5, |v| (v.saturating_sub(min) as f32 / (max - min) as f32).clamp(0., 1.));
+        let ratio = match &self.drag {
+            // Uma deadzone segura a atuação: aí vale o ponto a que ela chegou.
+            Some(drag) if drag.field == field && (drag.ratio - value).abs() * ((max - min) as f32) < 60. => {
+                self.motion.jump(Moving::Knob(field), drag.ratio)
+            }
+            _ => self.motion.follow(Moving::Knob(field), value),
+        };
         let color = if enabled { t::accent() } else { t::text_muted() };
         let tracks = self.tracks.clone();
         let measure = canvas(
@@ -868,7 +995,7 @@ impl Studio {
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                         this.commit_edit();
-                        this.drag = Some(Drag { field, before: this.profile.clone() });
+                        this.drag = Some(Drag { field, ratio: 0., before: this.profile.clone() });
                         this.drag_to(field, event.position);
                         cx.stop_propagation();
                         cx.notify();
@@ -1044,6 +1171,8 @@ impl Studio {
         self.commit_edit();
         self.calibration = Calibration::Idle;
         self.file_message = None;
+        self.search.clear();
+        self.brand_menu = false;
         self.page = page;
     }
 
@@ -1119,7 +1248,9 @@ impl Studio {
                     &[Page::Actuation, Page::Rapid, Page::Rgb, Page::Remap, Page::Advanced, Page::Gamepad],
                 ),
             ],
-            Section::Settings => &[("Ajustes do Teclado", &[Page::General, Page::Switches, Page::Firmware])],
+            Section::Settings => {
+                &[("Ajustes do Teclado", &[Page::General, Page::Switches, Page::Calibration, Page::Firmware])]
+            }
             Section::Help => &[("Ajuda", &[Page::Help])],
         };
         let title = match self.page.section() {
@@ -1305,7 +1436,18 @@ impl Studio {
 }
 
 impl Render for Studio {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.motion.next_frame();
+        let view = self.view(cx);
+        if self.motion.unsettled.get() {
+            window.request_animation_frame();
+        }
+        view
+    }
+}
+
+impl Studio {
+    fn view(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id("raiz")
             .track_focus(&self.focus)
@@ -1374,7 +1516,11 @@ impl Render for Studio {
                         )
                     })
                     .child(self.page_title(cx))
-                    .child(self.screen(cx).flex_none()),
+                    .map(|el| match self.page {
+                        // A lista de switches ocupa o que sobrar da janela.
+                        Page::Switches => el.child(self.screen(cx).flex_1().min_h(px(360.))),
+                        _ => el.child(self.screen(cx).flex_none()),
+                    }),
             )
     }
 }
@@ -1413,7 +1559,7 @@ pub fn version(v: u16) -> String {
 pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp) {
     let dir = std::path::PathBuf::from(std::env::var("TAC75_CAPTURA").unwrap_or_else(|_| "capturas".into()));
     std::fs::create_dir_all(&dir).expect("pasta das capturas");
-    let scenes: [(&str, fn(&mut Studio)); 20] = [
+    let scenes: [(&str, fn(&mut Studio)); 23] = [
         ("01-rapidas", |s| s.page = Page::Quick),
         ("01b-rapidas-selecao", |s| {
             s.selected = [true; COUNT];
@@ -1433,6 +1579,7 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
             s.page = Page::Switches;
         }),
         ("04b-calibracao", |s| {
+            s.page = Page::Calibration;
             let mut done = Box::new([0; COUNT]);
             done[..40].fill(1);
             s.calibration = Calibration::Bottom(done);
@@ -1453,7 +1600,25 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
             s.selected = [false; COUNT];
             s.page = Page::Switches;
         }),
+        ("09b-proprio-misturado", |s| {
+            for (i, key) in s.profile.settings.keys.iter_mut().enumerate() {
+                key.set_switch(if i % 3 == 0 { model::LISTED[i % model::LISTED.len()] } else { 0 }, 0);
+            }
+            s.selected[48] = true;
+            s.selected[49] = true;
+        }),
+        ("09c-proprio-marcas", |s| {
+            s.selected = std::array::from_fn(|i| (30..50).contains(&i));
+            s.set_spacer(500);
+            s.brand_menu = true;
+        }),
+        ("09d-proprio-rapidas", |s| {
+            s.go(Page::Quick);
+            s.on_event(Event::Depth(48, 2370));
+        }),
         ("10-proprio-calibrando", |s| {
+            s.on_event(Event::Depth(48, 0));
+            s.page = Page::Calibration;
             s.on_event(Event::Calibration(Stage::Bottom));
             s.on_event(Event::Presses(Box::new(std::array::from_fn(|i| (i < 50) as u8))));
         }),
@@ -1487,7 +1652,7 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
         ("k4-geral", |s| s.page = Page::General),
         ("k5-perfis", |s| s.page = Page::Profiles),
         ("k6-remapear-fn", |s| (s.page, s.layer) = (Page::Remap, Layer::Fn)),
-        ("k7-calibrar", |s| s.page = Page::Switches),
+        ("k7-calibrar", |s| s.page = Page::Calibration),
         ("k8-calibrar-aviso", |s| s.calibration = Calibration::Confirm),
     ];
     // Com `TAC75_GRAVAR=1`, também muda a tecla Insert e desfaz.

@@ -2,7 +2,7 @@
 
 use std::{collections::VecDeque, thread::sleep, time::Duration};
 
-use model::{Binding, KeySettings, Layer, Map, Settings, Um, KEYS, SWITCHES};
+use model::{Binding, KeySettings, Layer, Map, Settings, Um, KEYS};
 use proto_akko::ProfileIndex;
 use proto_hmk::{position, Reply, Request, POSITIONS};
 
@@ -154,7 +154,7 @@ pub(crate) fn supports(binding: Binding) -> bool {
 
 /// A mesma regra de `key_config_valid`, no firmware.
 fn valid(k: &KeySettings) -> bool {
-    let ceiling = SWITCHES[k.switch as usize].travel.saturating_sub(k.bottom_deadzone);
+    let ceiling = k.travel().saturating_sub(k.bottom_deadzone);
     let release = if k.split { k.release } else { k.press };
     let sensitivity = 1..ceiling.max(1);
     k.actuation > 0
@@ -183,7 +183,8 @@ pub(crate) fn changes(now: &Snapshot, target: &Settings) -> Option<Vec<Request>>
     let mut keys = Vec::new();
     for (key, (old, new)) in now.settings.keys.iter().zip(&target.keys).enumerate() {
         if !old.same_as(new) {
-            keys.push((position(key), valid(new).then_some(*new)?));
+            let known = now.all_switches() || new.switch < proto_hmk::OLD_SWITCHES && new.spacer == 0;
+            keys.push((position(key), (known && valid(new)).then_some(*new)?));
         }
     }
     let mut requests: Vec<Request> = runs(keys, Request::ACTUATION_CHUNK)

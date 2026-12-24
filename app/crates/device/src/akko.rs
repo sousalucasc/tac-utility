@@ -126,6 +126,7 @@ fn read_akko(link: &mut impl Link) -> Result<Option<Snapshot>, LinkError> {
             top_deadzone: um(top[slot]),
             bottom_deadzone: um(bottom[slot]),
             switch: GENERIC_SWITCH,
+            spacer: 0,
         }
     });
     let main = map(link, bank(Layer::Main, profile, options))?;

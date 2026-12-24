@@ -4,6 +4,7 @@ use gpui::{div, prelude::*, px, relative, rgb, Context, Div, Hsla, MouseButton, 
 use model::{layout, Binding, KEYS};
 
 use crate::{
+    drawing::switch_top,
     studio::{Calibration, Page, Studio},
     theme as t,
     widgets::{mm, text},
@@ -66,7 +67,7 @@ impl Studio {
         let fill = match self.page {
             Page::Quick => rainbow(key.x),
             Page::Actuation => t::key_value(),
-            Page::Switches if calibrated => t::success().opacity(0.45),
+            Page::Calibration if calibrated => t::success().opacity(0.45),
             Page::Remap if self.is_remapped(self.layer, index) => t::key_value(),
             _ => t::key_fill(),
         };
@@ -76,7 +77,7 @@ impl Studio {
         let badge = match self.page {
             Page::Actuation => Some(mm(settings.actuation)),
             Page::Rapid if settings.rapid_trigger => Some(mm(settings.press)),
-            Page::Switches => match &self.calibration {
+            Page::Calibration => match &self.calibration {
                 Calibration::Bottom(done) if self.presses_needed() > 1 && done[index] > 0 && !calibrated => {
                     Some(format!("{}/{}", done[index], self.presses_needed()))
                 }
@@ -99,7 +100,7 @@ impl Studio {
             .rounded(px(3.6))
             .border_1()
             .border_color(border)
-            .bg(fill)
+            .bg(if selected && self.page == Page::Switches { t::key_value() } else { fill })
             .text_color(t::text_strong())
             .cursor_pointer()
             .hover(|s| s.border_color(t::accent().opacity(0.6)))
@@ -107,7 +108,13 @@ impl Studio {
             .children((depth > 0.).then(|| {
                 div().absolute().left_0().bottom_0().w_full().h(relative(depth)).bg(t::success().opacity(0.6))
             }))
-            .child(text(caption, size).whitespace_nowrap().when(faded, |el| el.opacity(0.35)))
+            .map(|el| {
+                if self.page == Page::Switches {
+                    el.child(switch_top(settings.switch, 34.))
+                } else {
+                    el.child(text(caption, size).whitespace_nowrap().when(faded, |el| el.opacity(0.35)))
+                }
+            })
             .children(badge.map(|value| div().absolute().left(px(3.)).top(px(0.)).child(text(value, 9.))))
             .on_mouse_down(
                 MouseButton::Left,
@@ -167,7 +174,7 @@ impl Studio {
             }
             _ if !self.selecting() => (" ".to_string(), t::text()),
             (_, 0) if self.page == Page::Switches => {
-                ("SEM SELEÇÃO, O SWITCH VALE PARA TODAS AS TECLAS".to_string(), t::text())
+                ("PARA AJUSTAR OS SWITCHES, SELECIONE ALGUMAS TECLAS PRIMEIRO".to_string(), t::text())
             }
             (_, 0) => ("PARA FAZER AJUSTES, SELECIONE ALGUMAS TECLAS PRIMEIRO".to_string(), t::text()),
             (_, 1) => ("1 TECLA SELECIONADA".to_string(), t::accent()),

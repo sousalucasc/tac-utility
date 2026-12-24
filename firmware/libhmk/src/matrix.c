@@ -191,6 +191,22 @@ static void matrix_track_rest(void) {
   }
 }
 
+static const switch_t *matrix_switch(const actuation_t *actuation) {
+  return &switches[actuation->switch_type < SWITCH_COUNT ? actuation->switch_type : 0];
+}
+
+// Um espaçador que deixaria a tecla sem curso não vale.
+static uint8_t matrix_spacer(const actuation_t *actuation) {
+  return switch_travel(matrix_switch(actuation), actuation->spacer) >= MIN_TRAVEL
+             ? actuation->spacer
+             : 0;
+}
+
+static uint16_t matrix_span(const actuation_t *actuation, uint16_t span) {
+  const switch_t *sw = matrix_switch(actuation);
+  return switch_span(&curves[sw->curve], sw, matrix_spacer(actuation), span);
+}
+
 // Diferença de leitura que ainda conta como tecla parada
 #define CALIBRATION_NOISE 8
 // Tempo parada para o aperto valer, em ms
@@ -204,13 +220,16 @@ static uint32_t calibration_tick;
 static uint32_t calibration_activity;
 
 void matrix_calibration_start(void) {
-  for (uint32_t i = 0; i < NUM_KEYS; i++)
-    // Um aperto que não passa de 3/4 do fundo atual não foi até o fim.
-    bottom_start(&bottoms[i], key_matrix[i].adc_rest_value,
-                 (uint16_t)((key_matrix[i].adc_bottom_out_value -
-                             key_matrix[i].adc_rest_value) *
-                            3 / 4),
-                 CALIBRATION_NOISE, CALIBRATION_HOLD);
+  for (uint32_t i = 0; i < NUM_KEYS; i++) {
+    // Um aperto que não passa de 3/4 do fundo atual não foi até o fim. O fundo
+    // atual pode ser de antes do espaçador.
+    const actuation_t *actuation = &CURRENT_PROFILE.actuation_map[i];
+    const uint16_t minimum = (uint16_t)((key_matrix[i].adc_bottom_out_value -
+                                         key_matrix[i].adc_rest_value) *
+                                        3 / 4);
+    bottom_start(&bottoms[i], key_matrix[i].adc_rest_value, matrix_span(actuation, MIN_SPAN),
+                 matrix_span(actuation, minimum), CALIBRATION_NOISE, CALIBRATION_HOLD);
+  }
   calibration_tick = calibration_activity = timer_read();
   calibrating = true;
 }
@@ -254,10 +273,6 @@ static void matrix_calibration_task(void) {
   }
 }
 
-static const curve_t *matrix_curve(const actuation_t *actuation) {
-  return &curves[actuation->switch_type < CURVE_COUNT ? actuation->switch_type : 0];
-}
-
 // A configuração salva tem o mesmo formato que o núcleo usa, então a varredura
 // lê direto dela, sem copiar.
 _Static_assert(offsetof(actuation_t, release) == offsetof(trigger_config_t, release) &&
@@ -278,13 +293,13 @@ static const trigger_config_t *matrix_config(const actuation_t *actuation) {
 
 bool matrix_actuation_valid(const actuation_t *actuation) {
   // Os bytes são conferidos antes de serem lidos como `bool`.
-  if (actuation->switch_type >= CURVE_COUNT || actuation->rapid_trigger > 1 ||
-      actuation->continuous > 1)
+  if (actuation->switch_type >= SWITCH_COUNT || actuation->rapid_trigger > 1 ||
+      actuation->continuous > 1 || matrix_spacer(actuation) != actuation->spacer)
     return false;
   // Cópia: no pacote do USB, o endereço pode ser ímpar.
   trigger_config_t config;
   memcpy(&config, actuation, sizeof(config));
-  return key_config_valid(&config, matrix_curve(actuation)->um[CURVE_POINTS - 1]);
+  return key_config_valid(&config, switch_travel(matrix_switch(actuation), actuation->spacer));
 }
 
 // Posição sem tecla: o pino solto lê perto do máximo
@@ -311,6 +326,14 @@ static int32_t matrix_common_noise(void) {
   return M_MAX(-COMMON_MAX, M_MIN(sum / count, COMMON_MAX));
 }
 
+// Fundo em uso. Tirar um espaçador deixa o fundo antigo raso demais: até calibrar
+// de novo, vale o de fábrica, para a tecla não ficar muda.
+static uint16_t matrix_bottom(const actuation_t *actuation, const key_state_t *key) {
+  if (key->adc_bottom_out_value >= key->adc_rest_value + matrix_span(actuation, MIN_SPAN))
+    return key->adc_bottom_out_value;
+  return (uint16_t)(key->adc_rest_value + eeconfig->calibration.initial_bottom_out_threshold);
+}
+
 void matrix_scan(void) {
   const actuation_t *actuation_map = CURRENT_PROFILE.actuation_map;
   for (uint32_t i = 0; i < NUM_KEYS; i++)
@@ -322,16 +345,17 @@ void matrix_scan(void) {
     const uint16_t reading = (uint16_t)M_MAX(0, (int32_t)key->adc_filtered - common);
 
     const actuation_t *actuation = &actuation_map[i];
-    const curve_t *curve = matrix_curve(actuation);
-    const uint16_t travel = curve->um[CURVE_POINTS - 1];
+    const switch_t *sw = matrix_switch(actuation);
+    const uint8_t spacer = matrix_spacer(actuation);
+    const uint16_t travel = switch_travel(sw, spacer);
     const uint16_t rest = key->adc_rest_value;
     if (reading > rest + NOISE_GATE_ON)
       key->moving = true;
     else if (reading <= rest + NOISE_GATE_OFF)
       key->moving = false;
     const uint16_t depth =
-        key->moving ? key_depth(curve,
-                                (key_calibration_t){rest, key->adc_bottom_out_value},
+        key->moving ? key_depth(&curves[sw->curve], sw, spacer,
+                                (key_calibration_t){rest, matrix_bottom(actuation, key)},
                                 reading)
                     : 0;
     const trigger_config_t *config = matrix_config(actuation);

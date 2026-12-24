@@ -22,6 +22,11 @@ pub enum Icon {
     Check,
     Close,
     Info,
+    Search,
+    Down,
+    Right,
+    Pointer,
+    Bottom,
 }
 
 impl Icon {
@@ -67,6 +72,11 @@ impl Icon {
             Icon::Check => r#"<path d="m5.500 12.500 4 4 9-9"/>"#,
             Icon::Close => r#"<path d="m7 7 10 10M17 7 7 17"/>"#,
             Icon::Info => r#"<path d="M12 11v6M12 7.200h.01"/>"#,
+            Icon::Search => r#"<circle cx="10.500" cy="10.500" r="6"/><path d="m15 15 5 5"/>"#,
+            Icon::Down => r#"<path d="m6 9 6 6 6-6"/>"#,
+            Icon::Right => r#"<path d="M4 12h15M13 6l6 6-6 6"/>"#,
+            Icon::Pointer => r#"<path d="M17 5v14L7 12z" fill="black"/>"#,
+            Icon::Bottom => r#"<path d="M12 3v11M8 10l4 4 4-4M5 20h14"/>"#,
         }
     }
 

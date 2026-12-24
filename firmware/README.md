@@ -1,6 +1,6 @@
 # Firmware do TAC75 HE
 
-**Em uso em um TAC75 HE desde 24/12/2026**, gravado pelo USB, sem abrir o teclado. Só esse teclado foi testado. A versão atual é a 1.03.
+**Em uso em um TAC75 HE desde 24/12/2026**, gravado pelo USB, sem abrir o teclado. Só esse teclado foi testado. A versão atual é a 1.04. Switches misturados e espaçadores só foram testados no teclado virtual: o real tem um modelo só.
 
 | Pasta | Conteúdo |
 |---|---|
@@ -12,6 +12,7 @@
 
 - **Fundo fixo.** Só a calibração guiada muda o fundo. O original empurra o fundo a cada aperto forte.
 - **Micrômetros** no lugar da escala de 0 a 255, folga no fundo e curva por tecla.
+- **Um switch por tecla**, de uma lista de 54, com o curso de cada um, e **espaçador** de 0,05 mm em 0,05 mm. A tecla fica com pelo menos 2 mm de curso.
 - **Aproveita a calibração da Akko**, que o bootloader não apaga, até você fazer a guiada.
 - **Ruído**: o repouso acompanha a leitura depois que o USB liga, o ruído comum a todas as teclas é descontado, e uma tecla só sai do zero acima de 24 unidades. Por isso, atuação abaixo de uns 0,3 a 0,4 mm aciona por volta desse ponto.
 - **Calibração com um aperto** por tecla. Aperto raso, abaixo de 3/4 do fundo conhecido, não conta.
@@ -28,6 +29,14 @@ Defeitos da base corrigidos, todos achados pelo teclado virtual:
 | Gravação de exatamente 2 bytes perdia o segundo | Ajuste salvo sumia ao desligar |
 | Espera infinita pelo USB em `hid_send_reports` | Apertar tecla com o PC dormindo prendia o firmware |
 | Filtro arredondava sempre para baixo | A leitura parava até 15 unidades antes do valor ao subir |
+
+## Switches
+
+A lista fica em `tac75-specs/dados/switches.csv`, e `nucleo/gerar_curvas.py` gera dela a tabela do firmware e a do app. O índice fica gravado no teclado: um switch novo entra com o próximo id, e nenhum id muda de dono.
+
+Cada switch usa uma das 7 curvas do firmware da Akko, esticada para o curso dele. Só 7 têm a curva certa (`id` de 1 a 7). Nos outros, os milímetros no meio do curso são estimados. O curso é o publicado pelo fabricante ou por lojas; com `curso_publicado` em 0, é suposto.
+
+O espaçador corta o fim da curva: o fundo calibrado passa a valer como o ponto em que a tecla para. Por isso, é preciso calibrar depois de pôr ou tirar.
 
 ## Medido no teclado
 

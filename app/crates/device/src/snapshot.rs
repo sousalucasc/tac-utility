@@ -52,6 +52,11 @@ impl Snapshot {
         matches!(self.firmware, Firmware::Own { .. })
     }
 
+    /// O firmware conhece a lista completa de switches e o espaçador?
+    pub fn all_switches(&self) -> bool {
+        self.is_own() && self.version >= proto_hmk::ALL_SWITCHES
+    }
+
     /// Quantas gravações faltam para chegar em `target`. `None` se algum valor
     /// não for aceitável.
     pub fn changes_to(&self, target: &Settings) -> Option<usize> {
@@ -86,9 +91,11 @@ impl Snapshot {
         }
         for key in &mut settings.keys {
             if self.is_own() {
-                *key = key.clamped(key.travel());
+                let known = self.all_switches() || key.switch < proto_hmk::OLD_SWITCHES;
+                let spacer = if self.all_switches() { key.spacer } else { 0 };
+                key.set_switch(if known { key.switch } else { GENERIC_SWITCH }, spacer);
             } else {
-                (key.switch, key.continuous) = (GENERIC_SWITCH, false);
+                (key.switch, key.spacer, key.continuous) = (GENERIC_SWITCH, 0, false);
             }
         }
         settings
@@ -113,7 +120,7 @@ impl Snapshot {
     /// O mesmo, com o firmware próprio.
     pub fn example_own(settings: Settings) -> Self {
         let firmware = Firmware::Own { confirmed: true };
-        let mut snapshot = Snapshot { version: 0x0100, firmware, ..Self::example(settings.clone()) };
+        let mut snapshot = Snapshot { version: proto_hmk::ALL_SWITCHES, firmware, ..Self::example(settings.clone()) };
         snapshot.settings = snapshot.accept(settings);
         snapshot
     }

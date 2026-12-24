@@ -160,7 +160,7 @@ fn simulacao_respeita_a_deadzone_do_fundo(cx: &mut TestAppContext) {
 #[gpui::test]
 fn calibracao_simulada_do_inicio_ao_fim(cx: &mut TestAppContext) {
     let (studio, cx) = open(cx);
-    go(&studio, cx, Page::Switches);
+    go(&studio, cx, Page::Calibration);
     studio.update(cx, |s, cx| s.start_calibration(cx));
     click(cx, key("D"));
     studio.read_with(cx, |s, _| assert!(matches!(s.calibration, Calibration::Rest)));
@@ -317,7 +317,7 @@ fn desconectado_nao_edita_e_mudanca_de_fora_aparece(cx: &mut TestAppContext) {
         assert_eq!(s.profile.settings.keys[f].switch, model::GENERIC_SWITCH, "o firmware da Akko não troca a curva");
     });
     assert!(commands.try_recv().is_err());
-    for page in [Page::Quick, Page::Rapid, Page::Switches, Page::General] {
+    for page in [Page::Quick, Page::Rapid, Page::Switches, Page::Calibration, Page::General] {
         go(&studio, cx, page);
     }
 }
@@ -494,7 +494,7 @@ fn calibracao_no_teclado_pede_confirmacao_e_segue_os_eventos(cx: &mut TestAppCon
     let (d, f) = (index("D"), index("F"));
     // A fonte dos testes é mais larga que a real e empurra o botão para baixo.
     cx.simulate_resize(size(px(1440.), px(1200.)));
-    go(&studio, cx, Page::Switches);
+    go(&studio, cx, Page::Calibration);
     let button = cx.debug_bounds("iniciar").expect("botão").center();
     click(cx, button);
     assert!(commands.try_recv().is_err(), "o primeiro clique só mostra o aviso");
@@ -561,18 +561,98 @@ fn firmware_proprio_troca_o_switch_da_selecao(cx: &mut TestAppContext) {
         s.change_selected(|k| k.actuation = 3800);
     });
     let _ = commands.try_iter().count();
-    let astrolink = cx.debug_bounds("switch-5").expect("Astrolink").center();
-    click(cx, astrolink);
+    let generic = cx.debug_bounds("switch-1").expect("Gateron").center();
+    click(cx, generic);
     let (_, keys) = applied(&commands);
-    assert_eq!((keys[d].switch, keys[f].switch), (5, 0));
+    assert_eq!((keys[d].switch, keys[f].switch), (1, 0));
     assert_eq!(keys[d].actuation, 3500 - 150 - 100, "a atuação acompanha o curso menor");
     studio.update(cx, |s, _| {
         assert_eq!((s.travel(), s.travel_of(f)), (3500, 4000));
         s.selected = [false; COUNT];
         s.choose_switch(3);
-        assert!(s.profile.settings.keys.iter().all(|k| k.switch == 3), "sem seleção, vale para todas");
-        s.undo();
-        assert_eq!(s.profile.settings.keys[f].switch, 0);
+        assert_eq!(s.profile.settings.keys[f].switch, 0, "sem seleção, nada muda");
+    });
+}
+
+#[gpui::test]
+fn switches_misturados_e_espacador(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    let (d, f) = (index("D"), index("F"));
+    go(&studio, cx, Page::Switches);
+    // Um filtro de marca e uma busca, como o usuário faria.
+    click(cx, key("D"));
+    let filter = cx.debug_bounds("filtro-marca").expect("filtro").center();
+    click(cx, filter);
+    let gateron = crate::switches::brands().iter().position(|b| *b == "Gateron").unwrap() + 1;
+    let row = cx.debug_bounds(["marca-0", "marca-1", "marca-2"][gateron]).expect("marca").center();
+    click(cx, row);
+    studio.read_with(cx, |s, _| assert_eq!((s.brand, s.brand_menu), (Some("Gateron"), false)));
+    click(cx, filter);
+    click(cx, filter);
+    studio.read_with(cx, |s, _| assert!(!s.brand_menu, "o segundo clique fecha"));
+    let field = cx.debug_bounds("busca").expect("busca").center();
+    click(cx, field);
+    cx.simulate_input("ultra");
+    let ultra = cx.debug_bounds("switch-19").expect("Jade Ultra").center();
+    assert!(cx.debug_bounds("switch-0").is_none(), "o resto some da lista");
+    click(cx, ultra);
+    let (id, keys) = applied(&commands);
+    assert_eq!((keys[d].switch, keys[f].switch), (19, 0));
+    assert_eq!((keys[d].travel(), keys[f].travel()), (3200, 4000));
+    let snapshot = |keys| Box::new(Snapshot::example_own(Settings { keys, ..Default::default() }));
+    studio.update(cx, |s, cx| {
+        s.on_event(Event::Applied(id, snapshot(keys)));
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    let spacer = cx.debug_bounds("espacador").expect("espaçador").center();
+    click(cx, spacer);
+    assert_eq!(applied(&commands).1[d].spacer, 500);
+    let path = [0.3, 1., 0.5].map(|r| on_track(&studio, cx, Field::Spacer, r));
+    drag(cx, &path);
+    let keys = applied(&commands).1;
+    assert_eq!((keys[d].spacer, keys[f].spacer), (600, 0));
+    assert_eq!(keys[d].actuation, 1600, "passar pelo máximo não deixa marca na atuação");
+}
+
+#[gpui::test]
+fn firmware_anterior_so_aceita_os_switches_que_conhece(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    studio.update(cx, |s, _| {
+        s.on_event(Event::Connected(Box::new(Snapshot { version: 0x0103, ..*own() })));
+        s.selected[0] = true;
+        s.choose_switch(19);
+        s.set_spacer(500);
+        assert!(s.profile.settings == own().settings);
+    });
+    assert!(commands.try_recv().is_err());
+    go(&studio, cx, Page::Switches);
+    studio.update(cx, |s, _| s.choose_switch(5));
+    assert_eq!(applied(&commands).1[0].switch, 5);
+}
+
+#[test]
+fn busca_de_switches() {
+    use crate::switches::find;
+    assert_eq!(find("", None).len(), model::SWITCHES.len());
+    assert_eq!(find("tikken", None), [0]);
+    assert_eq!(find("TTC king", None), [3]);
+    assert!(find("", Some("Wuque Studio")).len() == 3 && find("tikken", Some("TTC")).is_empty());
+}
+
+#[gpui::test]
+fn o_visualizador_segue_a_tecla_apertada(cx: &mut TestAppContext) {
+    let (studio, _commands, cx) = connected_own(cx);
+    let (d, f) = (index("D"), index("F"));
+    studio.update(cx, |s, _| {
+        s.selected[f] = true;
+        assert_eq!(s.feedback().1, 0);
+        s.change_selected(|k| k.actuation = 700);
+        s.on_event(Event::Depth(d, 2370));
+        assert_eq!((s.feedback().0.actuation, s.feedback().1), (1600, 2370));
+        s.on_event(Event::Depth(d, 0));
+        assert_eq!((s.feedback().0.actuation, s.feedback().1), (700, 0));
     });
 }
 
@@ -581,7 +661,7 @@ fn firmware_proprio_conta_apertos_e_deixa_cancelar(cx: &mut TestAppContext) {
     let (studio, commands, cx) = connected_own(cx);
     cx.simulate_resize(size(px(1440.), px(1200.)));
     let (d, f) = (index("D"), index("F"));
-    go(&studio, cx, Page::Switches);
+    go(&studio, cx, Page::Calibration);
     for save in [true, false] {
         let start = cx.debug_bounds(if save { "iniciar" } else { "repetir" }).expect("botão").center();
         click(cx, start);
@@ -639,8 +719,16 @@ fn firmware_proprio_so_oferece_o_que_faz(cx: &mut TestAppContext) {
         assert_eq!(s.profile.settings.fn_layer, s.factory(Layer::Fn));
     });
     std::fs::remove_dir_all(dir).unwrap();
-    for page in [Page::Quick, Page::Actuation, Page::Rapid, Page::Switches, Page::General, Page::Remap, Page::Profiles]
-    {
+    for page in [
+        Page::Quick,
+        Page::Actuation,
+        Page::Rapid,
+        Page::Switches,
+        Page::Calibration,
+        Page::General,
+        Page::Remap,
+        Page::Profiles,
+    ] {
         go(&studio, cx, page);
     }
 }

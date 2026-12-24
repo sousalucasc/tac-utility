@@ -28,7 +28,7 @@ Um app nativo com a aparência do Wootility e um firmware próprio, para ter nos
 
 Cada etapa só termina quando o critério passa.
 
-**Situação em 24/12/2026:** etapas 0 a 2 prontas. Na 3, edição, perfis e remapear estão prontos e testados no teclado. A calibração guiada foi usada nas 83 teclas. A 4 começou: posição, folga no fundo, Rapid Trigger, curvas de switch e calibração do fundo passam nos testes no PC; a lógica já está dentro da libhmk, compila para o chip e passa em 15 testes com o binário real em um teclado virtual. O app já fala com ela: lê, grava, remapeia, troca perfil, escolhe switch e calibra, testado contra o binário real no teclado virtual. **As etapas 5 a 7 foram feitas pelo USB**, sem abrir: o firmware próprio 1.03 está no teclado. Faltam medir a curva do Lekker Tikken e a etapa 8 (RGB).
+**Situação em 24/12/2026:** etapas 0 a 2 prontas. Na 3, edição, perfis e remapear estão prontos e testados no teclado. A calibração guiada foi usada nas 83 teclas. A 4 começou: posição, folga no fundo, Rapid Trigger, curvas de switch e calibração do fundo passam nos testes no PC; a lógica já está dentro da libhmk, compila para o chip e passa em 15 testes com o binário real em um teclado virtual. O app já fala com ela: lê, grava, remapeia, troca perfil, escolhe switch e calibra, testado contra o binário real no teclado virtual. **As etapas 5 a 7 foram feitas pelo USB**, sem abrir: o firmware próprio está no teclado, hoje na versão 1.04. Faltam medir a curva do Lekker Tikken e a etapa 8 (RGB).
 
 | # | Etapa | Abre o teclado? | Grava nele? | Pronto quando |
 |---|---|---|---|---|

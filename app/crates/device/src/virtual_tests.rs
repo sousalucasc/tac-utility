@@ -260,7 +260,7 @@ impl App {
 fn le_o_firmware_de_fabrica_e_aprova() {
     let board = Virtual::new();
     let s = board.read();
-    assert_eq!((s.version, s.profile.get(), s.polling_hz), (0x0103, 0, 8000));
+    assert_eq!((s.version, s.profile.get(), s.polling_hz), (crate::update::Image::OWN_VERSION, 0, 8000));
     assert_eq!(s.firmware, Firmware::Own { confirmed: false });
     for layer in Layer::ALL {
         let (map, factory) = (s.settings.map(layer), s.factory(layer));
@@ -293,7 +293,7 @@ fn grava_no_perfil_ativo_e_sobrevive_ao_desligar() {
         k.set_rapid_trigger(i % 2 == 0);
         (k.press, k.release, k.split) = (100, 150 + i as u16, true);
         k.continuous = i % 3 == 0;
-        k.switch = (i % 8) as u8;
+        k.set_switch((i % model::SWITCHES.len()) as u8, 50 * (i as u16 % 4));
     }
     target.main[key("Caps")] = target.main[key("L-Ctrl")];
     target.fn_layer[key("Ins")] = Binding([3, 0, 0xCD, 0]);
@@ -319,6 +319,9 @@ fn recusa_antes_de_gravar() {
     let mut bad = first.settings.clone();
     bad.keys[key("D")].actuation = 3900;
     assert_eq!(app.apply(1, &bad), Err(WriteError::Invalid));
+    let mut bad = first.settings.clone();
+    bad.keys[key("D")].spacer = 3000;
+    assert_eq!(app.apply(3, &bad), Err(WriteError::Invalid), "não sobraria curso");
     let mut bad = first.settings.clone();
     bad.main[key("D")] = Binding([13, 2, 1, 0]);
     assert_eq!(app.apply(2, &bad), Err(WriteError::Invalid), "este firmware não tem luzes");

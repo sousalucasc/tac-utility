@@ -2,19 +2,56 @@
 
 enum { IDLE, DOWN, UP };
 
-uint16_t key_depth(const curve_t *curve, key_calibration_t calibration, uint16_t reading) {
-  if (calibration.bottom < (uint32_t)calibration.rest + MIN_SPAN || reading <= calibration.rest)
+uint16_t switch_travel(const switch_t *sw, uint8_t spacer) {
+  const uint32_t taken = (uint32_t)spacer * SPACER_UNIT;
+  return taken < sw->travel ? (uint16_t)(sw->travel - taken) : 0;
+}
+
+// Posições na curva têm 8 bits de fração.
+#define CURVE_END ((CURVE_POINTS - 1) << 8)
+
+// Onde a curva chega em `um`.
+static uint32_t curve_find(const curve_t *curve, uint32_t um) {
+  uint32_t low = 0, high = CURVE_POINTS - 1;
+  while (high - low > 1) {
+    const uint32_t middle = (low + high) / 2;
+    if (curve->um[middle] < um)
+      low = middle;
+    else
+      high = middle;
+  }
+  const uint32_t from = curve->um[low], step = curve->um[high] - from;
+  return (low << 8) + (step ? ((um - from) << 8) / step : 0);
+}
+
+// Onde o fundo cai na curva. O curso dela é o do switch medido, que pode ser outro.
+static uint32_t curve_end(const curve_t *curve, const switch_t *sw, uint8_t spacer) {
+  const uint32_t full = curve->um[CURVE_POINTS - 1];
+  return spacer ? curve_find(curve, switch_travel(sw, spacer) * full / sw->travel) : CURVE_END;
+}
+
+uint16_t switch_span(const curve_t *curve, const switch_t *sw, uint8_t spacer, uint16_t span) {
+  return (uint16_t)(span * curve_end(curve, sw, spacer) / CURVE_END);
+}
+
+uint16_t key_depth(const curve_t *curve, const switch_t *sw, uint8_t spacer,
+                   key_calibration_t calibration, uint16_t reading) {
+  const uint32_t end = curve_end(curve, sw, spacer);
+  if (calibration.bottom < calibration.rest + MIN_SPAN * end / CURVE_END ||
+      reading <= calibration.rest)
     return 0;
+  const uint16_t travel = switch_travel(sw, spacer);
   if (reading >= calibration.bottom)
-    return curve->um[CURVE_POINTS - 1];
+    return travel;
 
   const uint32_t span = (uint32_t)calibration.bottom - calibration.rest;
-  const uint32_t scaled = (uint32_t)(reading - calibration.rest) * (CURVE_POINTS - 1);
-  const uint32_t index = scaled / span;
-  const uint32_t rest = scaled % span;
-  const uint32_t low = curve->um[index];
-  const uint32_t high = curve->um[index + 1];
-  return (uint16_t)(low + (high - low) * rest / span);
+  const uint32_t at = (uint32_t)(reading - calibration.rest) * end / span;
+  const uint32_t low = curve->um[at >> 8];
+  const uint32_t high = curve->um[(at >> 8) + 1];
+  const uint32_t um = (low << 8) + (high - low) * (at & 255);
+  const uint32_t full = (uint32_t)curve->um[CURVE_POINTS - 1] << 8;
+  const uint32_t depth = (uint32_t)((uint64_t)um * sw->travel / full);
+  return depth < travel ? (uint16_t)depth : travel;
 }
 
 static uint16_t ceiling_of(const trigger_config_t *config, uint16_t travel) {
@@ -72,9 +109,13 @@ bool key_config_valid(const trigger_config_t *config, uint16_t travel) {
          (config->press > 0 && config->release > 0 && config->press < ceiling && config->release < ceiling);
 }
 
-void bottom_start(bottom_calibration_t *b, uint16_t rest, uint16_t minimum, uint16_t noise, uint16_t hold) {
-  *b = (bottom_calibration_t){
-      .rest = rest, .minimum = minimum > MIN_SPAN ? minimum : MIN_SPAN, .noise = noise, .hold = hold};
+void bottom_start(bottom_calibration_t *b, uint16_t rest, uint16_t floor, uint16_t minimum,
+                  uint16_t noise, uint16_t hold) {
+  *b = (bottom_calibration_t){.rest = rest,
+                              .floor = floor,
+                              .minimum = minimum > floor ? minimum : floor,
+                              .noise = noise,
+                              .hold = hold};
 }
 
 // 85% do aperto mais fundo. Abaixo disso, a tecla não foi até o fim.
@@ -103,7 +144,7 @@ static bool finish_press(bottom_calibration_t *b) {
 }
 
 bool bottom_feed(bottom_calibration_t *b, uint16_t reading) {
-  if (reading < (uint32_t)b->rest + MIN_SPAN / 2)
+  if (reading < (uint32_t)b->rest + b->floor / 2)
     return finish_press(b);
 
   const uint16_t distance = (uint16_t)(reading > b->reference ? reading - b->reference : b->reference - reading);
