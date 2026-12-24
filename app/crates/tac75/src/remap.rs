@@ -5,6 +5,7 @@ use model::{Binding, Layer, CATALOG, KEYS};
 
 use crate::{
     icons::Icon,
+    lang::{name, tr, trf},
     studio::Studio,
     theme as t,
     widgets::{button, card, card_title, fact, heading, label, notice, text, Tone},
@@ -23,7 +24,7 @@ impl Render for Dragged {
 }
 
 fn tile_shape(binding: Binding) -> Div {
-    let name = if binding == Binding::NONE { "Nada".into() } else { binding.label() };
+    let name = if binding == Binding::NONE { tr("Nada").into() } else { name(&binding.label()) };
     div()
         .flex()
         .flex_none()
@@ -41,12 +42,12 @@ fn tile_shape(binding: Binding) -> Div {
 
 fn layer_name(layer: Layer) -> &'static str {
     match layer {
-        Layer::Main => "Camada Principal",
-        Layer::Fn => "Camada Fn",
+        Layer::Main => tr("Camada Principal"),
+        Layer::Fn => tr("Camada Fn"),
     }
 }
 
-/// Ignora maiúsculas e acentos, para "espaco" achar "Espaço".
+/// Ignora maiúsculas e acentos, para "espaco" achar tr("Espaço").
 pub fn plain(text: &str) -> String {
     let fold = |c: char| match c {
         'á' | 'à' | 'â' | 'ã' => 'a',
@@ -66,9 +67,10 @@ pub fn search(query: &str) -> Vec<(&'static str, Vec<Binding>)> {
     CATALOG
         .iter()
         .map(|(category, items)| {
-            let whole = plain(category).contains(&query);
-            let found = items.iter().filter(|(name, _)| whole || plain(name).contains(&query)).map(|(_, b)| *b);
-            (*category, found.collect::<Vec<_>>())
+            let whole = plain(tr(category)).contains(&query);
+            let found =
+                items.iter().filter(|(label, _)| whole || plain(&name(label)).contains(&query)).map(|(_, b)| *b);
+            (tr(category), found.collect::<Vec<_>>())
         })
         .filter(|(_, items)| !items.is_empty())
         .collect()
@@ -104,10 +106,10 @@ impl Studio {
             .w(px(170.))
             .gap(px(8.))
             .pt(px(24.))
-            .child(label("CAMADAS"))
+            .child(label(tr("CAMADAS")))
             .children(entries)
             .when(self.layer == Layer::Fn, |el| {
-                el.child(text(if self.is_own() { OWN_FN_HELP } else { FN_HELP }, 12.).text_color(t::text_muted()))
+                el.child(text(tr(if self.is_own() { OWN_FN_HELP } else { FN_HELP }), 12.).text_color(t::text_muted()))
             })
     }
 
@@ -125,47 +127,47 @@ impl Studio {
         let map = self.profile.settings.map(layer);
         let changed = (0..KEYS.len()).filter(|i| self.is_remapped(layer, *i)).count();
         let action = |binding: Binding| match (binding == Binding::NONE, layer) {
-            (false, _) => binding.label(),
-            (true, Layer::Main) => "Nada".into(),
-            (true, Layer::Fn) => "Igual à principal".into(),
+            (false, _) => name(&binding.label()),
+            (true, Layer::Main) => tr("Nada").into(),
+            (true, Layer::Fn) => tr("Igual à principal").into(),
         };
         let resettable = editable && changed > 0;
         let reset_all =
-            button("camada-padrao", "Restaurar camada", Tone::Secondary, resettable).when(resettable, |el| {
+            button("camada-padrao", tr("Restaurar camada"), Tone::Secondary, resettable).when(resettable, |el| {
                 el.on_click(cx.listener(|this, _, _, cx| {
                     this.reset_layer();
                     cx.notify();
                 }))
             });
-        let body = card().child(card_title("Remapear Teclas", None, None));
+        let body = card().child(card_title(tr("Remapear Teclas"), None, None));
         let body = match self.remapping {
             None => body.child(text(
-                "Clique em uma tecla do teclado e escolha ao lado o que ela faz. Também dá para arrastar.",
+                tr("Clique em uma tecla do teclado e escolha ao lado o que ela faz. Também dá para arrastar."),
                 14.,
             )),
             Some(key) => {
                 let own = editable && self.is_remapped(layer, key);
-                let reset = button("tecla-padrao", "Restaurar tecla", Tone::Secondary, own).when(own, |el| {
+                let reset = button("tecla-padrao", tr("Restaurar tecla"), Tone::Secondary, own).when(own, |el| {
                     el.on_click(cx.listener(move |this, _, _, cx| {
                         this.remap(key, this.factory(this.layer)[key]);
                         cx.notify();
                     }))
                 });
-                body.child(heading(format!("Tecla {}", KEYS[key].label), 18.))
-                    .child(fact("Agora", action(map[key])))
-                    .child(fact("De fábrica", action(self.factory(layer)[key])))
+                body.child(heading(trf("Tecla {}", &[&name(KEYS[key].label)]), 18.))
+                    .child(fact(tr("Agora"), action(map[key])))
+                    .child(fact(tr("De fábrica"), action(self.factory(layer)[key])))
                     .child(div().flex().mt(px(12.)).child(reset))
             }
         };
         let changed = match changed {
-            0 => "Camada de fábrica".to_string(),
-            1 => "1 tecla alterada".into(),
-            n => format!("{n} teclas alteradas"),
+            0 => tr("Camada de fábrica").to_string(),
+            1 => tr("1 tecla alterada").into(),
+            n => trf("{} teclas alteradas", &[&n]),
         };
         let no_fn = !self.profile.settings.main.contains(&Binding::FN_KEY);
         body.child(div().flex_1())
             .when(no_fn, |el| {
-                el.child(notice("Nenhuma tecla é Fn: os atalhos da camada Fn deixam de funcionar.").mb(px(12.)))
+                el.child(notice(tr("Nenhuma tecla é Fn: os atalhos da camada Fn deixam de funcionar.")).mb(px(12.)))
             })
             .child(div().flex().items_center().justify_between().child(text(changed, 13.)).child(reset_all))
     }
@@ -208,7 +210,7 @@ impl Studio {
     }
 
     fn catalog(&self, cx: &mut Context<Self>) -> Div {
-        let (field, query) = self.search_field("Buscar uma tecla", cx);
+        let (field, query) = self.search_field(tr("Buscar uma tecla"), cx);
         let found = search(&query);
         let nothing = found.is_empty();
         let mut id = 0;
@@ -241,7 +243,7 @@ impl Studio {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .when(nothing, |el| el.child(text("Nenhuma tecla com esse nome.", 14.).mt(px(16.))))
+                .when(nothing, |el| el.child(text(tr("Nenhuma tecla com esse nome."), 14.).mt(px(16.))))
                 .children(sections),
         )
     }

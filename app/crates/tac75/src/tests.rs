@@ -9,7 +9,10 @@ use device::{
 use gpui::{point, px, size, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
 use model::{Binding, KeySettings, Layer, Settings, KEYS};
 
-use crate::studio::{Calibration, Field, Page, Studio, COUNT};
+use crate::{
+    lang::{self, Lang},
+    studio::{Calibration, Field, Page, Studio, COUNT},
+};
 
 fn open(cx: &mut TestAppContext) -> (Entity<Studio>, &mut VisualTestContext) {
     let (studio, cx) = cx.add_window_view(Studio::new);
@@ -442,6 +445,7 @@ fn arrastar_uma_opcao_ate_a_tecla_remapeia(cx: &mut TestAppContext) {
 
 #[test]
 fn busca_ignora_acentos() {
+    lang::choose(Lang::Portuguese);
     let names = |q: &str| -> Vec<String> {
         crate::remap::search(q).into_iter().flat_map(|(_, items)| items).map(Binding::label).collect()
     };
@@ -466,7 +470,7 @@ fn perfis_da_demonstracao_guardam_os_seus_ajustes(cx: &mut TestAppContext) {
         s.start_rename(0);
     });
     cx.simulate_keystrokes("backspace backspace enter");
-    studio.read_with(cx, |s, _| assert_eq!(s.names[0], "Perfil"));
+    studio.read_with(cx, |s, _| assert_eq!(s.profile_name(0), "Profile"));
 }
 
 #[gpui::test]
@@ -528,7 +532,7 @@ fn exportar_e_importar_um_perfil(cx: &mut TestAppContext) {
         s.remap(0, PRTSC);
         s.export_to(&dir);
         s.undo();
-        s.import_from(&dir.join("Perfil 1.csv"));
+        s.import_from(&dir.join("Profile 1.csv"));
         assert_eq!(s.profile.settings.main[0], PRTSC);
         std::fs::write(dir.join("ruim.csv"), "x").unwrap();
         s.import_from(&dir.join("ruim.csv"));
@@ -764,4 +768,187 @@ fn instalar_pede_confirmacao_e_trava_o_resto(cx: &mut TestAppContext) {
         s.on_event(Event::Connected(own()));
         assert!(s.is_own() && s.can_edit());
     });
+}
+
+/// `lang::check` acusa qualquer texto em português que chegue a estas telas.
+#[gpui::test]
+fn todas_as_telas_tem_ingles(cx: &mut TestAppContext) {
+    use device::update::{Image, Step};
+    const PAGES: [Page; 13] = [
+        Page::Quick,
+        Page::Profiles,
+        Page::Actuation,
+        Page::Rapid,
+        Page::Rgb,
+        Page::Remap,
+        Page::Advanced,
+        Page::Gamepad,
+        Page::General,
+        Page::Switches,
+        Page::Calibration,
+        Page::Firmware,
+        Page::Help,
+    ];
+    assert_eq!(lang::now(), Lang::English, "o idioma padrão");
+    let (studio, cx) = open(cx);
+    let (writer, _commands) = Writer::channel();
+    let old = || {
+        let mut old = own();
+        old.version = 0x0103;
+        old
+    };
+    let sources: [Option<fn() -> Box<Snapshot>>; 4] = [None, Some(snapshot), Some(own), Some(old)];
+    for source in sources {
+        studio.update(cx, |s, cx| {
+            if let Some(source) = source {
+                s.follow(writer.clone(), futures_util::stream::pending(), cx);
+                s.on_event(Event::Connected(source()));
+            }
+        });
+        for page in PAGES {
+            for chosen in [0, 1, COUNT] {
+                studio.update(cx, |s, _| {
+                    s.selected = std::array::from_fn(|i| i < chosen);
+                    s.remapping = (chosen > 0).then_some(index("Espaço"));
+                    s.layer = if chosen == 1 { Layer::Fn } else { Layer::Main };
+                    s.brand_menu = chosen == 1;
+                    s.change_selected(|k| (k.rapid_trigger, k.split) = (true, chosen == 1));
+                });
+                go(&studio, cx, page);
+            }
+        }
+        for stage in 0..5 {
+            studio.update(cx, |s, _| {
+                s.calibration = match stage {
+                    0 => Calibration::Confirm,
+                    1 => Calibration::Rest,
+                    2 => Calibration::Bottom(Box::new([0; COUNT])),
+                    3 => Calibration::Done(83),
+                    _ => Calibration::Idle,
+                }
+            });
+            go(&studio, cx, Page::Calibration);
+        }
+    }
+    for image in [true, false] {
+        studio.update(cx, |s, _| {
+            s.on_event(Event::Connected(if image { own() } else { snapshot() }));
+            s.update = crate::firmware::Update::Confirm(Image::own());
+        });
+        go(&studio, cx, Page::Firmware);
+    }
+    for step in [Step::Saving, Step::Entering, Step::Sending, Step::Restarting] {
+        studio.update(cx, |s, _| s.on_event(Event::Updating(step, 0.5)));
+        go(&studio, cx, Page::Firmware);
+    }
+    let failures = [
+        UpdateError::Busy,
+        UpdateError::NotAlone,
+        UpdateError::Backup,
+        UpdateError::OtherBoard,
+        UpdateError::NotEntered,
+        UpdateError::Transfer,
+        UpdateError::NotBack,
+        UpdateError::WrongBoard,
+    ];
+    let ends = failures.into_iter().map(|e| (Target::Own, Err(e)));
+    for (target, end) in ends.chain([(Target::Own, Ok(())), (Target::Official, Ok(()))]) {
+        studio.update(cx, |s, _| s.on_event(Event::Updated(target, end)));
+        go(&studio, cx, Page::Firmware);
+    }
+    let links = [LinkError::NotFound, LinkError::InUse, LinkError::Updating, LinkError::Lost].map(Problem::Link);
+    for problem in links.into_iter().chain([Problem::Unstable]) {
+        lang::check(crate::studio::explain(problem));
+        studio.update(cx, |s, _| s.on_event(Event::Disconnected(problem)));
+        for page in [Page::General, Page::Actuation, Page::Firmware] {
+            go(&studio, cx, page);
+        }
+    }
+    for error in [
+        WriteError::Conflict,
+        WriteError::Backup,
+        WriteError::Invalid,
+        WriteError::Mismatch { restored: true },
+        WriteError::Mismatch { restored: false },
+    ] {
+        lang::check(crate::studio::explain_write(error));
+    }
+}
+
+#[test]
+fn a_tabela_de_traducao_esta_completa() {
+    let table: std::collections::HashMap<_, _> = lang::ENGLISH.iter().copied().collect();
+    assert_eq!(table.len(), lang::ENGLISH.len(), "texto repetido");
+    for (portuguese, english) in lang::ENGLISH {
+        assert_eq!(portuguese.matches("{}").count(), english.matches("{}").count(), "{portuguese}");
+        assert_eq!(portuguese.starts_with(' '), english.starts_with(' '), "{portuguese}");
+        assert!(english.is_ascii() || english.contains(['•', '…', '↑', '↓']), "{english}");
+    }
+    // Todo texto passado para `tr` no código, mesmo o de telas que o teste não abre.
+    let code = [
+        include_str!("firmware.rs"),
+        include_str!("keyboard.rs"),
+        include_str!("profiles.rs"),
+        include_str!("remap.rs"),
+        include_str!("screens.rs"),
+        include_str!("studio.rs"),
+        include_str!("switches.rs"),
+    ]
+    .join("");
+    let mut seen = 0;
+    for start in ["tr(", "trf("] {
+        for piece in code.split(start).skip(1) {
+            let Some(text) = piece.trim_start().strip_prefix('"') else { continue };
+            // As quebras de linha com `\` somem no texto final.
+            let text = &text[..text.find('"').unwrap()];
+            let mut lines = text.split('\\');
+            let first = lines.next().unwrap_or_default().to_string();
+            let text = lines.fold(first, |all, line| all + line.trim_start());
+            assert!(table.contains_key(text.as_str()), "sem tradução: {text}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 200, "{seen}");
+    for (category, items) in model::CATALOG {
+        lang::check(&lang::name(category));
+        items.iter().for_each(|(name, _)| lang::check(&lang::name(name)));
+    }
+    assert_eq!(lang::name("L-Ctrl+Espaço"), "L-Ctrl+Space");
+    assert_eq!(lang::name("Num +"), "Num +");
+}
+
+#[gpui::test]
+fn trocar_de_idioma_vale_na_hora_e_fica_guardado(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("tac75-idioma-{}", std::process::id()));
+    let file = dir.join("idioma.txt");
+    lang::start(file.clone());
+    assert_eq!(lang::now(), Lang::English);
+    let (studio, cx) = open(cx);
+    cx.simulate_resize(size(px(1440.), px(1200.)));
+    go(&studio, cx, Page::General);
+    let button = cx.debug_bounds("idioma-1").expect("português").center();
+    click(cx, button);
+    assert_eq!((lang::now(), crate::widgets::mm(1600)), (Lang::Portuguese, "1,60".into()));
+    studio.read_with(cx, |s, _| assert_eq!(s.profile_name(0), "Perfil 1", "o nome padrão acompanha"));
+    lang::choose(Lang::English);
+    assert_eq!(crate::widgets::mm(1600), "1.60");
+    lang::choose(Lang::Portuguese);
+    lang::start(file.clone());
+    assert_eq!(lang::now(), Lang::Portuguese, "vale na próxima vez");
+    std::fs::write(&file, "xx").unwrap();
+    lang::start(file);
+    assert_eq!(lang::now(), Lang::English, "um arquivo estragado não atrapalha");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[gpui::test]
+fn nomes_padrao_guardados_antes_acompanham_o_idioma(cx: &mut TestAppContext) {
+    let file = std::env::temp_dir().join(format!("tac75-nomes-{}.txt", std::process::id()));
+    std::fs::write(&file, "Perfil 1\nosu!\nPerfil 3\nPerfil 4").unwrap();
+    let (studio, cx) = open(cx);
+    studio.update(cx, |s, _| {
+        s.load_names(file.clone());
+        assert_eq!([0, 1, 2].map(|i| s.profile_name(i)), ["Profile 1", "osu!", "Profile 3"]);
+    });
+    std::fs::remove_file(file).unwrap();
 }

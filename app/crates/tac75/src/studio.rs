@@ -26,6 +26,7 @@ use model::{
 use crate::{
     firmware::Update,
     icons::Icon,
+    lang::{tr, trf},
     theme as t,
     widgets::{button, heading, icon_button, mm, text, tooltip, Tone},
 };
@@ -52,19 +53,19 @@ pub enum Page {
 impl Page {
     pub fn title(self) -> &'static str {
         match self {
-            Page::Quick => "Configurações rápidas",
-            Page::Profiles => "Meus perfis",
-            Page::Actuation => "Ponto de Atuação",
+            Page::Quick => tr("Configurações rápidas"),
+            Page::Profiles => tr("Meus perfis"),
+            Page::Actuation => tr("Ponto de Atuação"),
             Page::Rapid => "Rapid Trigger",
-            Page::Rgb => "Definições de RGB",
-            Page::Remap => "Remapear",
-            Page::Advanced => "Teclas Avançadas",
+            Page::Rgb => tr("Definições de RGB"),
+            Page::Remap => tr("Remapear"),
+            Page::Advanced => tr("Teclas Avançadas"),
             Page::Gamepad => "Gamepad",
-            Page::General => "Configurações gerais",
-            Page::Switches => "Seletor de switches",
-            Page::Calibration => "Calibração",
+            Page::General => tr("Configurações gerais"),
+            Page::Switches => tr("Seletor de switches"),
+            Page::Calibration => tr("Calibração"),
             Page::Firmware => "Firmware",
-            Page::Help => "Ajuda",
+            Page::Help => tr("Ajuda"),
         }
     }
 
@@ -277,7 +278,8 @@ pub struct Studio {
     /// Filtro do seletor de switches.
     pub brand: Option<&'static str>,
     pub brand_menu: bool,
-    pub names: [String; 4],
+    /// Vazio é o nome padrão, que acompanha o idioma.
+    names: [String; 4],
     /// Onde os nomes ficam guardados. Vazio na demonstração.
     names_path: Option<PathBuf>,
     /// Perfis da demonstração. O ativo fica em `profile`.
@@ -324,7 +326,7 @@ impl Studio {
             search: String::new(),
             brand: None,
             brand_menu: false,
-            names: std::array::from_fn(|i| format!("Perfil {}", i + 1)),
+            names: Default::default(),
             names_path: None,
             demo_profiles: std::array::from_fn(|_| demo.clone()),
             demo_active: 0,
@@ -636,12 +638,17 @@ impl Studio {
         }
     }
 
-    fn load_names(&mut self, path: PathBuf) {
+    pub fn profile_name(&self, index: usize) -> String {
+        match self.names[index].as_str() {
+            "" => trf("Perfil {}", &[&(index + 1)]),
+            name => name.to_string(),
+        }
+    }
+
+    pub fn load_names(&mut self, path: PathBuf) {
         if let Ok(text) = std::fs::read_to_string(&path) {
-            for (name, line) in self.names.iter_mut().zip(text.lines()) {
-                if !line.trim().is_empty() {
-                    *name = line.trim().chars().take(MAX_NAME).collect();
-                }
+            for (index, line) in text.lines().enumerate().take(self.names.len()) {
+                self.names[index] = own_name(index, line);
             }
         }
         self.names_path = Some(path);
@@ -652,18 +659,18 @@ impl Studio {
         if name.is_empty() {
             return;
         }
-        self.names[index] = name.to_string();
+        self.names[index] = own_name(index, name);
         if let Some(path) = &self.names_path {
             let saved = path.parent().map_or(Ok(()), std::fs::create_dir_all);
             if saved.and_then(|_| std::fs::write(path, self.names.join("\n"))).is_err() {
-                self.file_message = Some("Não deu para guardar o nome em Documentos.".into());
+                self.file_message = Some(tr("Não deu para guardar o nome em Documentos.").into());
             }
         }
     }
 
     pub fn start_rename(&mut self, index: usize) {
         self.commit_edit();
-        self.edit = Some(Edit { target: Target::Name(index), value: self.names[index].clone() });
+        self.edit = Some(Edit { target: Target::Name(index), value: self.profile_name(index) });
     }
 
     /// Texto em edição do nome de um perfil.
@@ -672,10 +679,10 @@ impl Studio {
     }
 
     pub fn export_to(&mut self, dir: &Path) {
-        let name = &self.names[self.active_profile()];
+        let name = &self.profile_name(self.active_profile());
         self.file_message = Some(match backup::export(dir, name, &self.profile.settings, !self.is_akko()) {
-            Ok(file) => format!("Exportado para {}", file.path.display()),
-            Err(_) => "Não deu para exportar em Documentos.".into(),
+            Ok(file) => trf("Exportado para {}", &[&file.path.display()]),
+            Err(_) => tr("Não deu para exportar em Documentos.").into(),
         });
     }
 
@@ -687,9 +694,9 @@ impl Studio {
         self.file_message = Some(match backup::load(path, Some(&self.profile.settings)) {
             Some(file) => {
                 self.change(|this| this.profile.settings = this.accept(*file.settings));
-                format!("{name} importado para este perfil. Ctrl+Z desfaz.")
+                trf("{} importado para este perfil. Ctrl+Z desfaz.", &[&name])
             }
-            None => format!("{name} não é um perfil válido. Nada mudou."),
+            None => trf("{} não é um perfil válido. Nada mudou.", &[&name]),
         });
     }
 
@@ -1009,7 +1016,7 @@ impl Studio {
         let shown = match (editing, self.value(field)) {
             (Some(edit), _) => format!("{}|", edit.value),
             (None, Some(value)) => mm(value),
-            (None, None) => "misto".into(),
+            (None, None) => tr("misto").into(),
         };
         div()
             .flex()
@@ -1178,9 +1185,9 @@ impl Studio {
 
     fn rail(&self, cx: &mut Context<Self>) -> Div {
         let items = [
-            ("Teclado", Icon::Keyboard, Section::Keyboard, Page::Quick),
-            ("Ajustes", Icon::Gear, Section::Settings, Page::Switches),
-            ("Ajuda", Icon::Help, Section::Help, Page::Help),
+            (tr("Teclado"), Icon::Keyboard, Section::Keyboard, Page::Quick),
+            (tr("Ajustes"), Icon::Gear, Section::Settings, Page::Switches),
+            (tr("Ajuda"), Icon::Help, Section::Help, Page::Help),
         ];
         let current = self.page.section();
         div()
@@ -1242,21 +1249,21 @@ impl Studio {
     fn side_panel(&self, cx: &mut Context<Self>) -> Div {
         let groups: &[(&str, &[Page])] = match self.page.section() {
             Section::Keyboard => &[
-                ("Perfis", &[Page::Quick, Page::Profiles]),
+                (tr("Perfis"), &[Page::Quick, Page::Profiles]),
                 (
-                    "Configuração do Teclado",
+                    tr("Configuração do Teclado"),
                     &[Page::Actuation, Page::Rapid, Page::Rgb, Page::Remap, Page::Advanced, Page::Gamepad],
                 ),
             ],
             Section::Settings => {
-                &[("Ajustes do Teclado", &[Page::General, Page::Switches, Page::Calibration, Page::Firmware])]
+                &[(tr("Ajustes do Teclado"), &[Page::General, Page::Switches, Page::Calibration, Page::Firmware])]
             }
-            Section::Help => &[("Ajuda", &[Page::Help])],
+            Section::Help => &[(tr("Ajuda"), &[Page::Help])],
         };
         let title = match self.page.section() {
-            Section::Keyboard => "Configuração do Teclado",
-            Section::Settings => "Ajustes",
-            Section::Help => "Ajuda",
+            Section::Keyboard => tr("Configuração do Teclado"),
+            Section::Settings => tr("Ajustes"),
+            Section::Help => tr("Ajuda"),
         };
         div()
             .flex()
@@ -1289,8 +1296,8 @@ impl Studio {
 
     fn device_card(&self) -> Div {
         let device = match self.keyboard_data() {
-            None => "Teclado de demonstração".to_string(),
-            Some(k) if k.lost.is_some() => "Desconectado".into(),
+            None => tr("Teclado de demonstração").to_string(),
+            Some(k) if k.lost.is_some() => tr("Desconectado").into(),
             Some(k) => format!("Firmware {}", version(k.snapshot.version)),
         };
         div()
@@ -1322,7 +1329,7 @@ impl Studio {
 
     fn top_bar(&self, cx: &mut Context<Self>) -> Div {
         let (undo, redo) = (self.history.can_undo(), self.history.can_redo());
-        let profile = self.names[self.active_profile()].clone();
+        let profile = self.profile_name(self.active_profile());
         let (status, color, detail) = self.status();
         div()
             .flex()
@@ -1347,13 +1354,16 @@ impl Studio {
             )
             .child(heading(profile, 16.))
             .child(div().flex_1())
-            .child(icon_button("desfazer", Icon::Undo, undo).tooltip(tooltip("Desfazer (Ctrl+Z)")).when(undo, |el| {
-                el.on_click(cx.listener(|this, _, _, cx| {
-                    this.undo();
-                    cx.notify();
-                }))
-            }))
-            .child(icon_button("refazer", Icon::Redo, redo).tooltip(tooltip("Refazer (Ctrl+Y)")).when(redo, |el| {
+            .child(icon_button("desfazer", Icon::Undo, undo).tooltip(tooltip(tr("Desfazer (Ctrl+Z)"))).when(
+                undo,
+                |el| {
+                    el.on_click(cx.listener(|this, _, _, cx| {
+                        this.undo();
+                        cx.notify();
+                    }))
+                },
+            ))
+            .child(icon_button("refazer", Icon::Redo, redo).tooltip(tooltip(tr("Refazer (Ctrl+Y)"))).when(redo, |el| {
                 el.on_click(cx.listener(|this, _, _, cx| {
                     this.redo();
                     cx.notify();
@@ -1377,29 +1387,31 @@ impl Studio {
 
     fn status(&self) -> (&'static str, gpui::Hsla, &'static str) {
         match &self.source {
-            _ if self.is_updating() => ("Gravando", t::accent(), "Trocando o firmware. Não tire o cabo."),
+            _ if self.is_updating() => (tr("Gravando"), t::accent(), tr("Trocando o firmware. Não tire o cabo.")),
             Source::Keyboard(Keyboard { lost: None, .. }) if self.is_calibrating() => {
-                ("Calibrando", t::accent(), "Enquanto a calibração dura, o teclado não digita.")
+                (tr("Calibrando"), t::accent(), tr("Enquanto a calibração dura, o teclado não digita."))
             }
             Source::Keyboard(Keyboard { lost: None, switching: Some(_), .. }) => {
-                ("Trocando…", t::accent(), "Lendo o outro perfil do teclado.")
+                (tr("Trocando…"), t::accent(), tr("Lendo o outro perfil do teclado."))
             }
             Source::Keyboard(Keyboard { lost: None, pending: Some(_), .. }) => {
-                ("Gravando…", t::accent(), "Gravando no teclado e conferindo.")
+                (tr("Gravando…"), t::accent(), tr("Gravando no teclado e conferindo."))
             }
             Source::Keyboard(Keyboard { lost: None, error: Some(error), .. }) => {
-                ("Não gravado", t::danger(), explain_write(*error))
+                (tr("Não gravado"), t::danger(), explain_write(*error))
             }
             Source::Keyboard(Keyboard { lost: None, .. }) => {
-                ("Conectado", t::success(), "O que você muda aqui é gravado no teclado.")
+                (tr("Conectado"), t::success(), tr("O que você muda aqui é gravado no teclado."))
             }
-            Source::Keyboard(Keyboard { lost: Some(problem), .. }) => ("Desconectado", t::danger(), explain(*problem)),
+            Source::Keyboard(Keyboard { lost: Some(problem), .. }) => {
+                (tr("Desconectado"), t::danger(), explain(*problem))
+            }
             Source::Demo => (
-                "Modo demo",
+                tr("Modo demo"),
                 t::accent(),
                 match self.problem {
                     Some(problem) => explain(problem),
-                    None => "Nada do que você mudar aqui é gravado.",
+                    None => tr("Nada do que você mudar aqui é gravado."),
                 },
             ),
         }
@@ -1420,13 +1432,13 @@ impl Studio {
         if !self.selecting() {
             return bar;
         }
-        bar.child(button("todas", "Selecionar todas as teclas", Tone::Secondary, !all).when(!all, |el| {
+        bar.child(button("todas", tr("Selecionar todas as teclas"), Tone::Secondary, !all).when(!all, |el| {
             el.on_click(cx.listener(|this, _, _, cx| {
                 this.selected = [true; COUNT];
                 cx.notify();
             }))
         }))
-        .child(button("nenhuma", "Descartar seleção", Tone::Secondary, any).when(any, |el| {
+        .child(button("nenhuma", tr("Descartar seleção"), Tone::Secondary, any).when(any, |el| {
             el.on_click(cx.listener(|this, _, _, cx| {
                 this.selected = [false; COUNT];
                 cx.notify();
@@ -1525,27 +1537,40 @@ impl Studio {
     }
 }
 
+/// O nome escolhido para um perfil, ou nada se for o padrão em qualquer idioma.
+fn own_name(index: usize, name: &str) -> String {
+    let name: String = name.trim().chars().take(MAX_NAME).collect();
+    let default = ["Perfil", "Profile"].iter().any(|word| name == format!("{word} {}", index + 1));
+    if default {
+        String::new()
+    } else {
+        name
+    }
+}
+
 pub fn explain_write(error: WriteError) -> &'static str {
     match error {
-        WriteError::Conflict => "Outro programa mudou o teclado. O app mostra os valores atuais; refaça o ajuste.",
-        WriteError::Backup => "Não deu para salvar a cópia em Documentos, então nada foi gravado.",
-        WriteError::Invalid => "Algum valor está fora do que o teclado aceita. Nada foi gravado.",
+        WriteError::Conflict => tr("Outro programa mudou o teclado. O app mostra os valores atuais; refaça o ajuste."),
+        WriteError::Backup => tr("Não deu para salvar a cópia em Documentos, então nada foi gravado."),
+        WriteError::Invalid => tr("Algum valor está fora do que o teclado aceita. Nada foi gravado."),
         WriteError::Mismatch { restored: true } => {
-            "O teclado não aceitou o ajuste. Os valores anteriores foram restaurados."
+            tr("O teclado não aceitou o ajuste. Os valores anteriores foram restaurados.")
         }
         WriteError::Mismatch { restored: false } => {
-            "O teclado não aceitou o ajuste nem a volta. Confira os valores e use a cópia em Configurações gerais."
+            tr("O teclado não aceitou o ajuste nem a volta. Confira os valores e use a cópia em Configurações gerais.")
         }
     }
 }
 
 pub fn explain(problem: Problem) -> &'static str {
     match problem {
-        Problem::Link(LinkError::NotFound) => "Nenhum TAC75 HE encontrado. Conecte pelo cabo USB.",
-        Problem::Link(LinkError::InUse) => "Este app já está aberto em outra janela, ou há um teste rodando.",
-        Problem::Link(LinkError::Updating) => "O teclado está em atualização. Conclua em Ajustes, na tela Firmware.",
-        Problem::Link(LinkError::Lost) => "A conexão caiu. O app volta a ler sozinho quando o teclado responder.",
-        Problem::Unstable => "Outro programa está usando o teclado. Feche o Akko Hub e aguarde.",
+        Problem::Link(LinkError::NotFound) => tr("Nenhum TAC75 HE encontrado. Conecte pelo cabo USB."),
+        Problem::Link(LinkError::InUse) => tr("Este app já está aberto em outra janela, ou há um teste rodando."),
+        Problem::Link(LinkError::Updating) => {
+            tr("O teclado está em atualização. Conclua em Ajustes, na tela Firmware.")
+        }
+        Problem::Link(LinkError::Lost) => tr("A conexão caiu. O app volta a ler sozinho quando o teclado responder."),
+        Problem::Unstable => tr("Outro programa está usando o teclado. Feche o Akko Hub e aguarde."),
     }
 }
 
@@ -1628,7 +1653,11 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
             s.selected[48] = true;
             s.on_event(Event::Depth(48, 4000));
         }),
-        ("12-proprio-geral", |s| s.page = Page::General),
+        ("12-proprio-geral", |s| {
+            let settings = Box::new(Settings::default());
+            s.on_event(Event::Backup(Backup { path: "perfil1-2026-12-24-203116utc.csv".into(), settings }));
+            s.page = Page::General;
+        }),
         ("13-firmware", |s| {
             s.on_event(Event::Connected(Box::new(Snapshot::example(Settings::default()))));
             s.writer = Some(Writer::channel().0);
@@ -1677,6 +1706,8 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
         (true, None) => keyboard.to_vec(),
         (false, _) => scenes.to_vec(),
     };
+    // Uma janela que nunca apareceu ainda não tem tamanho.
+    let _ = window.update(cx, |_, window, _| window.resize(gpui::size(px(1440.), px(900.))));
     let pause = Duration::from_millis(400);
     cx.background_executor().timer(Duration::from_secs(1)).await;
     for (name, prepare) in scenes {

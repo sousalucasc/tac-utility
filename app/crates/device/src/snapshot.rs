@@ -120,7 +120,8 @@ impl Snapshot {
     /// O mesmo, com o firmware próprio.
     pub fn example_own(settings: Settings) -> Self {
         let firmware = Firmware::Own { confirmed: true };
-        let mut snapshot = Snapshot { version: proto_hmk::ALL_SWITCHES, firmware, ..Self::example(settings.clone()) };
+        let mut snapshot =
+            Snapshot { version: crate::update::Image::OWN_VERSION, firmware, ..Self::example(settings.clone()) };
         snapshot.settings = snapshot.accept(settings);
         snapshot
     }

@@ -1,6 +1,6 @@
 //! Conteúdo de cada tela, abaixo do teclado.
 
-use gpui::{div, prelude::*, px, relative, Context, Div, Stateful};
+use gpui::{div, prelude::*, px, relative, ClickEvent, Context, Div, Stateful};
 use model::{KeySettings, KEYS, SWITCHES};
 
 use device::Firmware;
@@ -8,6 +8,7 @@ use device::Firmware;
 use crate::{
     drawing::switch_side,
     icons::Icon,
+    lang::{self, name, tr, trf, Lang},
     studio::{explain, version, Calibration, Field, Keyboard, Moving, Page, Studio, COUNT},
     theme as t,
     widgets::{button, card, card_title, fact, heading, label, mm, notice, text, toggle, Tone},
@@ -53,16 +54,18 @@ impl Studio {
             .child(
                 self.selectable(
                     column()
-                        .child(card_title("Ponto de Atuação", Some(ACTUATION_HELP), None))
-                        .child(paragraph("Define a que profundidade as teclas selecionadas são acionadas."))
+                        .child(card_title(tr("Ponto de Atuação"), Some(tr(ACTUATION_HELP)), None))
+                        .child(paragraph(tr("Define a que profundidade as teclas selecionadas são acionadas.")))
                         .child(self.actuation_control(enabled, cx)),
                 ),
             )
             .child(
                 self.selectable(
                     column()
-                        .child(card_title("Rapid Trigger", Some(RAPID_HELP), Some(self.rapid_toggle(cx))))
-                        .child(paragraph("Aciona e solta a tecla pela intenção do movimento, e não por um ponto fixo."))
+                        .child(card_title("Rapid Trigger", Some(tr(RAPID_HELP)), Some(self.rapid_toggle(cx))))
+                        .child(paragraph(tr(
+                            "Aciona e solta a tecla pela intenção do movimento, e não por um ponto fixo.",
+                        )))
                         .child(self.sensitivity(cx)),
                 ),
             )
@@ -75,9 +78,9 @@ impl Studio {
             .child(
                 self.selectable(
                     column()
-                        .child(card_title("Definir o ponto de atuação", Some(ACTUATION_HELP), None))
-                        .child(paragraph("Profundidade exata em que a tecla passa a contar como apertada."))
-                        .child(label("MUDANDO O PONTO DE ATUAÇÃO DE"))
+                        .child(card_title(tr("Definir o ponto de atuação"), Some(tr(ACTUATION_HELP)), None))
+                        .child(paragraph(tr("Profundidade exata em que a tecla passa a contar como apertada.")))
+                        .child(label(tr("MUDANDO O PONTO DE ATUAÇÃO DE")))
                         .child(label(self.count_label()).text_color(t::accent()).mb(px(16.)))
                         .child(self.actuation_control(enabled, cx)),
                 ),
@@ -103,10 +106,10 @@ impl Studio {
         };
         self.selectable(
             column()
-                .child(card_title("Deadzones", Some(DEADZONE_HELP), None))
-                .child(paragraph("Evita acionar sem querer no topo e soltar sem querer no fundo."))
-                .child(line("NO TOPO", Field::TopDeadzone, cx))
-                .child(line("NO FUNDO", Field::BottomDeadzone, cx))
+                .child(card_title("Deadzones", Some(tr(DEADZONE_HELP)), None))
+                .child(paragraph(tr("Evita acionar sem querer no topo e soltar sem querer no fundo.")))
+                .child(line(tr("NO TOPO"), Field::TopDeadzone, cx))
+                .child(line(tr("NO FUNDO"), Field::BottomDeadzone, cx))
                 .child(div().flex_1())
                 .child(notice(self.deadzone_warning())),
         )
@@ -118,13 +121,13 @@ impl Studio {
         match self.keyboard_data().map(|k| &k.snapshot.firmware) {
             Some(Firmware::Akko(akko)) => {
                 let fixed = mm(100 + 50 * akko.options.rt_stability as u16);
-                let when = if akko.options.anti_mistouch { "Em todo aperto" } else { "Em aperto rápido" };
-                format!("{when}, este firmware usa {fixed} mm no lugar da deadzone do fundo.")
+                let when = if akko.options.anti_mistouch { tr("Em todo aperto") } else { tr("Em aperto rápido") };
+                trf("{}, este firmware usa {} mm no lugar da deadzone do fundo.", &[&when, &fixed])
             }
             Some(Firmware::Own { .. }) => {
-                "A deadzone do fundo é a folga: dentro dela a tecla marca o curso inteiro e não solta.".into()
+                tr("A deadzone do fundo é a folga: dentro dela a tecla marca o curso inteiro e não solta.").into()
             }
-            None => "No firmware original, a do fundo só vale em apertos lentos.".into(),
+            None => tr("No firmware original, a do fundo só vale em apertos lentos.").into(),
         }
     }
 
@@ -150,18 +153,18 @@ impl Studio {
 
     fn live(&self, keyboard: &Keyboard) -> Div {
         const HEIGHT: f32 = 190.;
-        let body = card().child(card_title("Profundidade ao vivo", None, None));
+        let body = card().child(card_title(tr("Profundidade ao vivo"), None, None));
         if let Some(problem) = keyboard.lost {
             return body.child(paragraph(explain(problem)));
         }
         let Some((index, deepest)) = keyboard.last else {
-            return body.child(paragraph("Aperte uma tecla no teclado para ver até onde ela desce."));
+            return body.child(paragraph(tr("Aperte uma tecla no teclado para ver até onde ela desce.")));
         };
         let depth = keyboard.depths[index];
         let shown = self.glide(Moving::Live, depth as f32).round() as u16;
         let steps = match self.is_own() {
-            true => "Dentro da folga do fundo, a tecla marca o curso inteiro.",
-            false => "O teclado envia a profundidade em passos de cerca de 0,10 mm.",
+            true => tr("Dentro da folga do fundo, a tecla marca o curso inteiro."),
+            false => tr("O teclado envia a profundidade em passos de cerca de 0,10 mm."),
         };
         body.child(paragraph(steps)).child(
             div()
@@ -174,86 +177,102 @@ impl Studio {
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .child(label(format!("TECLA {}", KEYS[index].label.to_uppercase())).text_color(t::accent()))
+                        .child(
+                            label(trf("TECLA {}", &[&name(KEYS[index].label).to_uppercase()])).text_color(t::accent()),
+                        )
                         .child(heading(format!("{} mm", mm(shown)), 24.))
-                        .child(text(format!("Ponto mais fundo: {} mm", mm(deepest)), 13.))
-                        .child(text("Amarelo: atuação", 12.).mt(px(12.)).text_color(t::text_muted()))
-                        .child(text("Vermelho: deadzones", 12.).text_color(t::text_muted())),
+                        .child(text(trf("Ponto mais fundo: {} mm", &[&mm(deepest)]), 13.))
+                        .child(text(tr("Amarelo: atuação"), 12.).mt(px(12.)).text_color(t::text_muted()))
+                        .child(text(tr("Vermelho: deadzones"), 12.).text_color(t::text_muted())),
                 ),
         )
     }
 
     fn general(&self, cx: &mut Context<Self>) -> Div {
         let Some(Keyboard { snapshot, lost, backup, .. }) = self.keyboard_data() else {
-            let reason = self.problem.map_or("Procurando o teclado.", explain);
-            return row().child(card().child(card_title("Teclado", None, None)).child(paragraph(reason)));
+            let reason = self.problem.map_or(tr("Procurando o teclado."), explain);
+            return row()
+                .child(card().child(card_title(tr("Teclado"), None, None)).child(paragraph(reason)))
+                .child(language_card(cx));
         };
 
         let same = |b: &device::Backup| b.settings.same_as(&self.profile.settings);
         let restorable = self.can_edit() && backup.as_ref().is_some_and(|b| !same(b));
         let copy = match backup {
-            Some(b) => b.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-            None => "Feita antes da primeira gravação".into(),
+            // Só a data: o nome inteiro, "perfil1-2026-12-24-…", não cabe.
+            Some(b) => {
+                let name = b.path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                name.split_once('-').map_or(name.clone(), |(_, date)| date.to_string())
+            }
+            None => tr("Ainda não feita").into(),
         };
-        let restore = button("restaurar", "Voltar aos ajustes da cópia", Tone::Secondary, restorable);
+        let restore = button("restaurar", tr("Voltar aos ajustes da cópia"), Tone::Secondary, restorable);
         let restore = restore.when(restorable, |el| {
             el.on_click(cx.listener(|this, _, _, cx| {
                 this.restore_backup();
                 cx.notify();
             }))
         });
-        let on_off = |on| if on { "Ligado" } else { "Desligado" };
+        let on_off = |on| if on { tr("Ligado") } else { tr("Desligado") };
         let rapid = snapshot.settings.keys.iter().filter(|k| k.rapid_trigger).count();
         row()
             .child(
                 card()
-                    .child(card_title("Teclado", None, None))
-                    .child(fact("Modelo", "Akko TAC75 HE"))
+                    .child(card_title(tr("Teclado"), None, None))
+                    .child(fact(tr("Modelo"), "Akko TAC75 HE"))
                     .child(fact(
                         "Firmware",
-                        format!("{} {}", if snapshot.is_own() { "Próprio" } else { "Akko" }, version(snapshot.version)),
+                        format!(
+                            "{} {}",
+                            if snapshot.is_own() { tr("Próprio") } else { "Akko" },
+                            version(snapshot.version)
+                        ),
                     ))
-                    .child(fact("Conexão", if lost.is_some() { "Desconectado" } else { "Cabo USB" }))
-                    .child(fact("Taxa de atualização", format!("{} Hz", snapshot.polling_hz)))
-                    .child(fact("Perfil ativo", self.names[self.active_profile()].clone()))
-                    .child(fact("Cópia dos ajustes", copy))
+                    .child(fact(tr("Conexão"), if lost.is_some() { tr("Desconectado") } else { tr("Cabo USB") }))
+                    .child(fact(tr("Taxa de atualização"), format!("{} Hz", snapshot.polling_hz)))
+                    .child(fact(tr("Perfil ativo"), self.profile_name(self.active_profile())))
+                    .child(fact(tr("Cópia dos ajustes"), copy))
                     .child(div().flex_1())
                     .child(div().flex().child(restore)),
             )
             .child(
                 card()
-                    .child(card_title("Comportamento", None, None))
-                    .child(fact("Teclas com Rapid Trigger", format!("{rapid} de {COUNT}")))
+                    .child(card_title(tr("Comportamento"), None, None))
+                    .child(fact(tr("Teclas com Rapid Trigger"), trf("{} de {}", &[&rapid, &COUNT])))
                     .map(|el| match &snapshot.firmware {
                         Firmware::Akko(akko) => {
                             let switch = match akko.switch {
-                                Some(0) => "Gateron (genérico)".to_string(),
-                                Some(code) => format!("Código {code}"),
-                                None => "Diferente entre as teclas".into(),
+                                Some(0) => tr("Gateron (genérico)").to_string(),
+                                Some(code) => trf("Código {}", &[&code]),
+                                None => tr("Diferente entre as teclas").into(),
                             };
-                            el.child(fact("Switch configurado", switch))
-                                .child(fact("Antitoque acidental", on_off(akko.options.anti_mistouch)))
-                                .child(fact("Estabilidade do RT", format!("{} de 5", akko.options.rt_stability)))
+                            el.child(fact(tr("Switch configurado"), switch))
+                                .child(fact(tr("Antitoque acidental"), on_off(akko.options.anti_mistouch)))
+                                .child(fact(
+                                    tr("Estabilidade do RT"),
+                                    trf("{} de {}", &[&akko.options.rt_stability, &5]),
+                                ))
                         }
                         Firmware::Own { .. } => {
                             let continuous =
                                 snapshot.settings.keys.iter().filter(|k| k.rapid_trigger && k.continuous).count();
-                            el.child(fact("Rapid Trigger Contínuo", format!("{continuous} de {COUNT}")))
+                            el.child(fact(tr("Rapid Trigger Contínuo"), trf("{} de {}", &[&continuous, &COUNT])))
                                 .child(fact("Switch", self.switch_name()))
                         }
                     })
                     .child(div().flex_1())
                     .child(notice(self.deadzone_warning())),
             )
+            .child(language_card(cx))
     }
 
     fn simulation(&self, cx: &mut Context<Self>) -> Div {
         const HEIGHT: f32 = 190.;
         let pressed = self.engine.is_pressed();
-        let (state, color) = if pressed { ("ACIONADA", t::success()) } else { ("SOLTA", t::text_muted()) };
+        let (state, color) = if pressed { (tr("ACIONADA"), t::success()) } else { (tr("SOLTA"), t::text_muted()) };
         card()
-            .child(card_title("Feedback Visual", None, None))
-            .child(paragraph("Arraste o controle para descer a tecla e ver quando ela aciona e solta."))
+            .child(card_title(tr("Feedback Visual"), None, None))
+            .child(paragraph(tr("Arraste o controle para descer a tecla e ver quando ela aciona e solta.")))
             .child(
                 div()
                     .flex()
@@ -268,8 +287,8 @@ impl Studio {
                             .gap(px(4.))
                             .child(heading(format!("{} mm", mm(self.depth)), 24.))
                             .child(label(state).text_color(color))
-                            .child(text("Amarelo: atuação", 12.).mt(px(12.)).text_color(t::text_muted()))
-                            .child(text("Vermelho: deadzones", 12.).text_color(t::text_muted())),
+                            .child(text(tr("Amarelo: atuação"), 12.).mt(px(12.)).text_color(t::text_muted()))
+                            .child(text(tr("Vermelho: deadzones"), 12.).text_color(t::text_muted())),
                     ),
             )
     }
@@ -282,27 +301,27 @@ impl Studio {
         row()
             .child(self.selectable(
                 column()
-                    .child(card_title("Ativar o Rapid Trigger", None, Some(self.rapid_toggle(cx))))
-                    .child(paragraph("A tecla solta assim que você começa a levantar o dedo e aciona de novo assim que volta a descer. Começa depois do ponto de atuação."))
+                    .child(card_title(tr("Ativar o Rapid Trigger"), None, Some(self.rapid_toggle(cx))))
+                    .child(paragraph(tr("A tecla solta assim que você começa a levantar o dedo e aciona de novo assim que volta a descer. Começa depois do ponto de atuação.")))
                     .child(
                         div()
                             .flex()
                             .gap(px(4.))
-                            .child(label("ATIVO EM"))
+                            .child(label(tr("ATIVO EM")))
                             .child(label(active.to_string()).text_color(t::accent()))
-                            .child(label(if active == 1 { "TECLA" } else { "TECLAS" })),
+                            .child(label(if active == 1 { tr("TECLA") } else { tr("TECLAS") })),
                     ),
             ))
             .child(self.selectable(
                 column()
-                    .child(card_title("Sensibilidade", Some("Quanto menor a distância, mais cedo a tecla reage."), None))
+                    .child(card_title(tr("Sensibilidade"), Some(tr("Quanto menor a distância, mais cedo a tecla reage.")), None))
                     .child(self.sensitivity(cx)),
             ))
             .child(self.selectable(
                 column()
                     .when(!on && self.has_selection(), |el| el.opacity(0.5))
                     .child(card_title(
-                        "Rapid Trigger Contínuo",
+                        tr("Rapid Trigger Contínuo"),
                         None,
                         Some(toggle("continuo", continuous, live, !live).when(live, |el| {
                             el.on_click(cx.listener(move |this, _, _, cx| {
@@ -311,12 +330,12 @@ impl Studio {
                             }))
                         })),
                     ))
-                    .child(paragraph("Ligado, o Rapid Trigger só termina quando a tecla é solta por completo. Desligado, termina no ponto de atuação."))
+                    .child(paragraph(tr("Ligado, o Rapid Trigger só termina quando a tecla é solta por completo. Desligado, termina no ponto de atuação.")))
                     .child(div().flex_1())
                     .child(notice(if !self.is_akko() {
-                            "Útil para toques rápidos e repetidos sem se preocupar com o ponto de atuação."
+                            tr("Útil para toques rápidos e repetidos sem se preocupar com o ponto de atuação.")
                         } else {
-                            "O firmware original não tem esta opção. Ela chega com o firmware novo."
+                            tr("O firmware original não tem esta opção. Ela chega com o firmware novo.")
                         })),
             ))
     }
@@ -324,25 +343,25 @@ impl Studio {
     fn switch_name(&self) -> String {
         let first = self.profile.settings.keys[0].switch;
         if self.profile.settings.keys.iter().any(|k| k.switch != first) {
-            return "Diferente entre as teclas".into();
+            return tr("Diferente entre as teclas").into();
         }
         let switch = &SWITCHES[first as usize];
-        format!("{} {}", switch.brand, switch.name)
+        format!("{} {}", name(switch.brand), name(switch.name))
     }
 
     fn calibration_help(&self) -> Div {
-        let body = card().child(card_title("Quando calibrar", None, None));
+        let body = card().child(card_title(tr("Quando calibrar"), None, None));
         let spaced = self.profile.settings.keys.iter().filter(|k| k.spacer > 0).count();
-        body.child(paragraph(
+        body.child(paragraph(tr(
             "Depois de trocar um switch, pôr ou tirar um espaçador, ou se o fundo não marcar o curso inteiro.",
-        ))
+        )))
         .child(fact("Switch", self.switch_name()))
-        .child(fact("Teclas com espaçador", spaced.to_string()))
+        .child(fact(tr("Teclas com espaçador"), spaced.to_string()))
         .child(div().flex_1())
         .when(self.is_akko(), |el| {
-            el.child(notice(format!(
+            el.child(notice(trf(
                 "Este firmware usa a escala dele, de {} mm, e não o curso real do switch.",
-                mm(self.travel())
+                &[&mm(self.travel())],
             )))
         })
     }
@@ -369,58 +388,60 @@ impl Studio {
         // O firmware próprio deixa cancelar, então não precisa de aviso.
         let begin = if demo || own { start } else { ask };
         let actions = || div().flex().gap(px(8.));
-        let body = card().child(card_title("Calibração guiada", None, None));
+        let body = card().child(card_title(tr("Calibração guiada"), None, None));
         match &self.calibration {
             Calibration::Idle => body
-                .child(paragraph("Mede cada tecla solta e no fundo, para que os valores correspondam ao seu teclado."))
+                .child(paragraph(tr(
+                    "Mede cada tecla solta e no fundo, para que os valores correspondam ao seu teclado.",
+                )))
                 .when(!own, |el| {
-                    el.child(step(1, "Teclado solto por 2 segundos"))
-                        .child(step(2, "Apertar cada tecla até o fundo, sem forçar"))
-                        .child(step(3, "Concluir para salvar"))
+                    el.child(step(1, tr("Teclado solto por 2 segundos")))
+                        .child(step(2, tr("Apertar cada tecla até o fundo, sem forçar")))
+                        .child(step(3, tr("Concluir para salvar")))
                 })
                 .when(own, |el| {
-                    el.child(step(1, "Apertar cada tecla uma vez até o fundo, como você usa"))
-                        .child(step(2, "Segurar um instante no fundo, até ficar verde ao soltar"))
-                        .child(step(3, "Concluir para salvar, ou cancelar para manter a atual"))
+                    el.child(step(1, tr("Apertar cada tecla uma vez até o fundo, como você usa")))
+                        .child(step(2, tr("Segurar um instante no fundo, até ficar verde ao soltar")))
+                        .child(step(3, tr("Concluir para salvar, ou cancelar para manter a atual")))
                 })
                 .child(div().flex_1())
                 .child(actions().child(act(
                     "iniciar",
-                    if demo { "Simular calibração" } else { "Calibrar" },
+                    if demo { tr("Simular calibração") } else { tr("Calibrar") },
                     Tone::Primary,
                     ready,
                     begin,
                     cx,
                 ))),
             Calibration::Confirm => body
-                .child(heading("Isto substitui a calibração atual", 20.).mt(px(8.)).text_color(t::accent()))
-                .child(paragraph(
-                    "Não dá para desfazer: o teclado não aceita a calibração antiga de volta. \
-                     Os ajustes e os mapas de teclas não mudam.",
-                ))
-                .child(paragraph("Solte todas as teclas antes de começar. Durante a calibração o teclado não digita."))
+                .child(heading(tr("Isto substitui a calibração atual"), 20.).mt(px(8.)).text_color(t::accent()))
+                .child(paragraph(tr("Não dá para desfazer: o teclado não aceita a calibração antiga de volta. \
+                     Os ajustes e os mapas de teclas não mudam.")))
+                .child(paragraph(tr(
+                    "Solte todas as teclas antes de começar. Durante a calibração o teclado não digita.",
+                )))
                 .child(div().flex_1())
                 .child(
                     actions()
-                        .child(act("comecar", "Substituir e calibrar", Tone::Primary, ready, start, cx))
-                        .child(act("desistir", "Cancelar", Tone::Secondary, true, leave, cx).h(px(40.))),
+                        .child(act("comecar", tr("Substituir e calibrar"), Tone::Primary, ready, start, cx))
+                        .child(act("desistir", tr("Cancelar"), Tone::Secondary, true, leave, cx).h(px(40.))),
                 ),
             Calibration::Rest => body
-                .child(heading("Não encoste no teclado", 20.).mt(px(16.)).text_color(t::accent()))
-                .child(paragraph("Medindo a posição de repouso das teclas.")),
+                .child(heading(tr("Não encoste no teclado"), 20.).mt(px(16.)).text_color(t::accent()))
+                .child(paragraph(tr("Medindo a posição de repouso das teclas."))),
             Calibration::Bottom(done) => {
                 let count = done.iter().filter(|d| **d >= needed).count();
-                body.child(heading("Aperte cada tecla até o fundo", 20.).mt(px(16.)).text_color(t::accent()))
+                body.child(heading(tr("Aperte cada tecla até o fundo"), 20.).mt(px(16.)).text_color(t::accent()))
                     .child(paragraph(if own {
-                        "Um aperto por tecla, segurando um instante no fundo. Ela fica verde ao soltar. Se não ficar, \
-                         o aperto foi raso: repita. As que não ficarem verdes mantêm o fundo antigo."
+                        tr("Um aperto por tecla, segurando um instante no fundo. Ela fica verde ao soltar. Se não ficar, \
+                         o aperto foi raso: repita. As que não ficarem verdes mantêm o fundo antigo.")
                     } else if demo {
-                        "As teclas medidas ficam verdes. Na demonstração, clique ou arraste no desenho."
+                        tr("As teclas medidas ficam verdes. Na demonstração, clique ou arraste no desenho.")
                     } else {
-                        "Desça devagar até encostar no fundo, sem bater nem forçar: vale o ponto mais fundo. \
-                         O verde só diz que a tecla foi medida. As que você não apertar mantêm o fundo antigo."
+                        tr("Desça devagar até encostar no fundo, sem bater nem forçar: vale o ponto mais fundo. \
+                         O verde só diz que a tecla foi medida. As que você não apertar mantêm o fundo antigo.")
                     }))
-                    .child(label(format!("{count} DE {COUNT} TECLAS")))
+                    .child(label(trf("{} DE {} TECLAS", &[&count, &COUNT])))
                     .child(
                         div().mt(px(10.)).h(px(8.)).w_full().rounded_full().bg(t::sunken()).child(
                             div().h_full().rounded_full().bg(t::success()).w(relative(count as f32 / COUNT as f32)),
@@ -429,29 +450,29 @@ impl Studio {
                     .child(div().flex_1())
                     .child(
                         actions()
-                            .child(act("concluir", "Concluir", Tone::Primary, true, finish, cx))
+                            .child(act("concluir", tr("Concluir"), Tone::Primary, true, finish, cx))
                             .when(!self.is_akko(), |el| {
-                                el.child(act("cancelar", "Cancelar", Tone::Secondary, true, cancel, cx).h(px(40.)))
+                                el.child(act("cancelar", tr("Cancelar"), Tone::Secondary, true, cancel, cx).h(px(40.)))
                             }),
                     )
             }
             Calibration::Done(count) => body
                 .child(
-                    heading(if demo { "Simulação concluída" } else { "Calibração salva" }, 20.)
+                    heading(if demo { tr("Simulação concluída") } else { tr("Calibração salva") }, 20.)
                         .mt(px(16.))
                         .text_color(t::success()),
                 )
                 .child(text(
                     if demo {
-                        "Nada foi gravado.".to_string()
+                        tr("Nada foi gravado.").to_string()
                     } else {
-                        let rest = if own { "" } else { " O repouso foi medido em todas." };
-                        format!("{count} de {COUNT} teclas com fundo novo.{rest}")
+                        let rest = if own { "" } else { tr(" O repouso foi medido em todas.") };
+                        trf("{} de {} teclas com fundo novo.{}", &[&count, &COUNT, &rest])
                     },
                     14.,
                 ))
                 .child(div().flex_1())
-                .child(actions().child(act("repetir", "Repetir", Tone::Secondary, ready, begin, cx))),
+                .child(actions().child(act("repetir", tr("Repetir"), Tone::Secondary, ready, begin, cx))),
         }
     }
 
@@ -469,9 +490,9 @@ impl Studio {
 
     fn count_label(&self) -> String {
         match self.selection().count() {
-            0 => "nenhuma tecla".into(),
-            1 => "1 tecla".into(),
-            n => format!("{n} teclas"),
+            0 => tr("nenhuma tecla").into(),
+            1 => tr("1 tecla").into(),
+            n => trf("{} teclas", &[&n]),
         }
     }
 
@@ -523,9 +544,9 @@ impl Studio {
                     ),
             );
         let hint = if self.is_demo() {
-            "Conecte o teclado para testar o ponto de atuação."
+            tr("Conecte o teclado para testar o ponto de atuação.")
         } else {
-            "Pressione uma tecla para testar o ponto de atuação."
+            tr("Pressione uma tecla para testar o ponto de atuação.")
         };
         div()
             .flex()
@@ -540,7 +561,7 @@ impl Studio {
                     .child(self.slider(Field::Actuation, HEIGHT, enabled, cx))
                     .child(self.number(Field::Actuation, enabled, cx)),
             )
-            .child(text("FEEDBACK VISUAL", 13.).mt(px(18.)).font_weight(t::BOLD))
+            .child(text(tr("FEEDBACK VISUAL"), 13.).mt(px(18.)).font_weight(t::BOLD))
             .child(text(hint, 13.))
     }
 
@@ -584,8 +605,8 @@ impl Studio {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(text("Separar apertar e soltar", 14.).font_weight(t::SEMIBOLD))
-                            .child(crate::widgets::help_icon("separar", SPLIT_HELP)),
+                            .child(text(tr("Separar apertar e soltar"), 14.).font_weight(t::SEMIBOLD))
+                            .child(crate::widgets::help_icon("separar", tr(SPLIT_HELP))),
                     )
                     .child(toggle("separar", split, on, !self.rapid_on()).when(on, |el| {
                         el.on_click(cx.listener(move |this, _, _, cx| {
@@ -596,14 +617,14 @@ impl Studio {
             )
             .map(|el| {
                 if split {
-                    el.child(line("APERTAR", Field::Press, cx)).child(line("SOLTAR", Field::Release, cx))
+                    el.child(line(tr("APERTAR"), Field::Press, cx)).child(line(tr("SOLTAR"), Field::Release, cx))
                 } else {
-                    el.child(line("SENSIBILIDADE", Field::Press, cx))
+                    el.child(line(tr("SENSIBILIDADE"), Field::Press, cx))
                 }
             })
             .child(
                 div().flex().justify_between().w(px(150.)).mt(px(4.)).children(
-                    ["ALTA", "BAIXA"]
+                    [tr("ALTA"), tr("BAIXA")]
                         .map(|name| text(name, 11.).px(px(5.)).rounded(px(4.)).bg(t::overlay()).font_weight(t::BOLD)),
                 ),
             )
@@ -629,13 +650,32 @@ fn step(number: u8, name: &'static str) -> Div {
         .child(text(name, 14.))
 }
 
+/// Troca o idioma do app. O título vem nos dois, para quem caiu no errado.
+fn language_card(cx: &mut Context<Studio>) -> Div {
+    let options = Lang::ALL.map(|lang| {
+        let tone = if lang == lang::now() { Tone::Primary } else { Tone::Secondary };
+        button(("idioma", lang as usize), lang.name(), tone, true).h(px(40.)).on_click(cx.listener(
+            move |_, _: &ClickEvent, _, cx| {
+                lang::choose(lang);
+                cx.notify();
+            },
+        ))
+    });
+    card()
+        .flex_none()
+        .w(px(240.))
+        .child(card_title("Language / Idioma", None, None))
+        .child(paragraph(tr("Vale só para este app. O teclado não muda.")))
+        .child(div().flex().gap(px(8.)).children(options))
+}
+
 fn planned(page: Page) -> Div {
     let step = page.planned().unwrap_or_default();
     row().child(
         card()
             .items_center()
             .justify_center()
-            .child(heading(format!("{} chega na etapa {step}", page.title()), 20.))
-            .child(text("Esta tela ainda não existe.", 14.).mt(px(8.))),
+            .child(heading(trf("{} chega na etapa {}", &[&page.title(), &step]), 20.))
+            .child(text(tr("Esta tela ainda não existe."), 14.).mt(px(8.))),
     )
 }

@@ -5,6 +5,7 @@ use model::{layout, Binding, KEYS};
 
 use crate::{
     drawing::switch_top,
+    lang::{name, tr, trf},
     studio::{Calibration, Page, Studio},
     theme as t,
     widgets::{mm, text},
@@ -60,7 +61,7 @@ impl Studio {
         };
         // Na camada Fn, uma tecla sem ação própria repete a principal.
         let bound = if remapping { self.profile.settings.map(self.layer)[index] } else { Binding::NONE };
-        let caption = if bound == Binding::NONE { key.label.to_string() } else { bound.label() };
+        let caption = name(&if bound == Binding::NONE { key.label.to_string() } else { bound.label() });
         let faded = remapping && bound == Binding::NONE;
         let size = if caption.chars().count() as f32 > 6. * key.w { 8. } else { 11. };
         let calibrated = matches!(&self.calibration, Calibration::Bottom(done) if done[index] >= self.presses_needed());
@@ -166,19 +167,19 @@ impl Studio {
         let count = self.selection().count();
         let (message, color) = match (&self.calibration, count) {
             (Calibration::Bottom(_), _) if self.is_demo() => {
-                ("CLIQUE NAS TECLAS PARA SIMULAR O APERTO ATÉ O FUNDO".to_string(), t::accent())
+                (tr("CLIQUE NAS TECLAS PARA SIMULAR O APERTO ATÉ O FUNDO").to_string(), t::accent())
             }
-            (Calibration::Bottom(_), _) => ("APERTE CADA TECLA DO TECLADO ATÉ O FUNDO".to_string(), t::accent()),
+            (Calibration::Bottom(_), _) => (tr("APERTE CADA TECLA DO TECLADO ATÉ O FUNDO").to_string(), t::accent()),
             _ if self.page == Page::Remap && self.remapping.is_none() => {
-                ("ESCOLHA UMA TECLA PARA REMAPEAR".to_string(), t::text())
+                (tr("ESCOLHA UMA TECLA PARA REMAPEAR").to_string(), t::text())
             }
             _ if !self.selecting() => (" ".to_string(), t::text()),
             (_, 0) if self.page == Page::Switches => {
-                ("PARA AJUSTAR OS SWITCHES, SELECIONE ALGUMAS TECLAS PRIMEIRO".to_string(), t::text())
+                (tr("PARA AJUSTAR OS SWITCHES, SELECIONE ALGUMAS TECLAS PRIMEIRO").to_string(), t::text())
             }
-            (_, 0) => ("PARA FAZER AJUSTES, SELECIONE ALGUMAS TECLAS PRIMEIRO".to_string(), t::text()),
-            (_, 1) => ("1 TECLA SELECIONADA".to_string(), t::accent()),
-            (_, n) => (format!("{n} TECLAS SELECIONADAS"), t::accent()),
+            (_, 0) => (tr("PARA FAZER AJUSTES, SELECIONE ALGUMAS TECLAS PRIMEIRO").to_string(), t::text()),
+            (_, 1) => (tr("1 TECLA SELECIONADA").to_string(), t::accent()),
+            (_, n) => (trf("{} TECLAS SELECIONADAS", &[&n]), t::accent()),
         };
         text(message, 13.).mt(px(8.)).font_weight(t::BOLD).text_color(color)
     }

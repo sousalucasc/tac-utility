@@ -4,6 +4,7 @@ mod drawing;
 mod firmware;
 mod icons;
 mod keyboard;
+mod lang;
 mod profiles;
 mod remap;
 mod screens;
@@ -26,6 +27,13 @@ const FONTS: [&[u8]; 3] = [
 ];
 
 fn main() {
+    #[cfg(not(feature = "captura"))]
+    lang::start(device::backup::app_dir().join("idioma.txt"));
+    // As capturas não dependem do que está escolhido neste computador.
+    #[cfg(feature = "captura")]
+    if let Some(lang) = std::env::var("TAC75_IDIOMA").ok().and_then(|code| lang::Lang::from_code(&code)) {
+        lang::choose(lang);
+    }
     gpui_platform::application().run(|cx: &mut App| {
         let fonts = FONTS.iter().map(|font| Cow::Borrowed(*font)).collect();
         if let Err(error) = cx.text_system().add_fonts(fonts) {
@@ -35,6 +43,9 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(900.)), cx))),
             window_min_size: Some(size(px(1240.), px(760.))),
             titlebar: Some(TitlebarOptions { title: Some(theme::APP_NAME.into()), ..Default::default() }),
+            // As capturas não aparecem nem tiram o foco de quem está usando o PC.
+            show: !cfg!(feature = "captura"),
+            focus: !cfg!(feature = "captura"),
             ..Default::default()
         };
         let opening = cx.open_window(options, |window, cx| cx.new(|cx| Studio::new(window, cx)));
@@ -61,6 +72,8 @@ fn main() {
             }
         })
         .detach();
-        cx.activate(true);
+        if !cfg!(feature = "captura") {
+            cx.activate(true);
+        }
     });
 }

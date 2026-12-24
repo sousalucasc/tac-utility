@@ -5,6 +5,7 @@ use gpui::{div, prelude::*, px, ClickEvent, Context, Div, Stateful};
 use model::{Binding, KEYS};
 
 use crate::{
+    lang::{name, tr},
     studio::Studio,
     theme as t,
     widgets::{button, card, card_title, heading, notice, text, Tone},
@@ -30,10 +31,13 @@ impl Studio {
                 card()
                     .flex_none()
                     .h_auto()
-                    .child(card_title("Perfis no teclado", Some(NAME_HELP), None))
+                    .child(card_title(tr("Perfis no teclado"), Some(tr(NAME_HELP)), None))
                     .child(
-                        text("Clique em um perfil para ativar. O atalho ao lado do nome troca direto no teclado.", 14.)
-                            .mb(px(16.)),
+                        text(
+                            tr("Clique em um perfil para ativar. O atalho ao lado do nome troca direto no teclado."),
+                            14.,
+                        )
+                        .mb(px(16.)),
                     )
                     .child(div().flex().flex_col().gap(px(12.)).children(rows)),
             )
@@ -43,7 +47,7 @@ impl Studio {
     /// Atalho da camada Fn que ativa o perfil.
     fn profile_shortcut(&self, index: usize) -> Option<String> {
         let key = self.profile.settings.fn_layer.iter().position(|b| *b == Binding::profile(index as u8))?;
-        Some(format!("Fn + {}", KEYS[key].label))
+        Some(format!("Fn + {}", name(KEYS[key].label)))
     }
 
     fn profile_slot(&self, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -59,9 +63,9 @@ impl Studio {
                 .border_color(t::accent())
                 .bg(t::sunken())
                 .text_color(t::text_strong()),
-            None => heading(self.names[index].clone(), 16.),
+            None => heading(self.profile_name(index), 16.),
         };
-        let rename = button(("renomear", index), "Renomear", Tone::Secondary, true).on_click(cx.listener(
+        let rename = button(("renomear", index), tr("Renomear"), Tone::Secondary, true).on_click(cx.listener(
             move |this, _: &ClickEvent, window, cx| {
                 this.start_rename(index);
                 window.focus(&this.focus, cx);
@@ -92,31 +96,31 @@ impl Studio {
             .child(name.min_w_0().overflow_hidden().whitespace_nowrap())
             .children(self.profile_shortcut(index).map(tag))
             .child(div().flex_1())
-            .when(active, |el| el.child(tag("ATIVO").bg(t::accent()).text_color(t::on_accent())))
+            .when(active, |el| el.child(tag(tr("ATIVO")).bg(t::accent()).text_color(t::on_accent())))
             .child(rename)
     }
 
     fn profile_files(&self, cx: &mut Context<Self>) -> Div {
         let editable = self.can_edit();
-        let export = button("exportar", "Exportar perfil ativo", Tone::Secondary, true).on_click(cx.listener(
+        let export = button("exportar", tr("Exportar perfil ativo"), Tone::Secondary, true).on_click(cx.listener(
             |this, _, _, cx| {
                 this.export_to(&backup::app_dir().join("perfis"));
                 cx.notify();
             },
         ));
-        let import = button("importar", "Importar para o perfil ativo", Tone::Secondary, editable)
+        let import = button("importar", tr("Importar para o perfil ativo"), Tone::Secondary, editable)
             .when(editable, |el| el.on_click(cx.listener(|this, _, _, cx| this.choose_import(cx))));
         card()
             .flex_none()
             .h_auto()
-            .child(card_title("Arquivos", None, None))
+            .child(card_title(tr("Arquivos"), None, None))
             .child(
                 text(
                     if self.is_own() {
-                        "Um arquivo guarda os ajustes, os switches e as duas camadas de teclas do perfil."
+                        tr("Um arquivo guarda os ajustes, os switches e as duas camadas de teclas do perfil.")
                     } else {
-                        "Um arquivo guarda os ajustes e o mapa das teclas. Importar também troca a camada Fn, \
-                         que vale para os quatro perfis."
+                        tr("Um arquivo guarda os ajustes e o mapa das teclas. Importar também troca a camada Fn, \
+                         que vale para os quatro perfis.")
                     },
                     14.,
                 )

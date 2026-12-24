@@ -2,10 +2,16 @@
 
 use gpui::{div, prelude::*, px, AnyView, App, Context, Div, ElementId, Render, SharedString, Stateful, Window};
 
-use crate::{icons::Icon, theme as t};
+use crate::{
+    icons::Icon,
+    lang::{self, Lang},
+    theme as t,
+};
 
 pub fn text(value: impl Into<SharedString>, size: f32) -> Div {
-    div().text_size(px(size)).line_height(px((size * 1.4).round())).child(value.into())
+    let value = value.into();
+    lang::check(&value);
+    div().text_size(px(size)).line_height(px((size * 1.4).round())).child(value)
 }
 
 pub fn heading(value: impl Into<SharedString>, size: f32) -> Div {
@@ -46,6 +52,7 @@ pub enum Tone {
 }
 
 pub fn button(id: impl Into<ElementId>, caption: &'static str, tone: Tone, enabled: bool) -> Stateful<Div> {
+    lang::check(caption);
     let (height, size) = if tone == Tone::Primary { (40., 16.) } else { (32., 14.) };
     let id = id.into();
     div()
@@ -158,11 +165,12 @@ pub fn fact(name: &'static str, value: impl Into<SharedString>) -> Div {
         .py(px(9.))
         .border_b_1()
         .border_color(t::overlay_weak())
-        .child(text(name, 14.))
-        .child(text(value, 14.).font_weight(t::SEMIBOLD).text_color(t::text_strong()))
+        .child(text(name, 14.).flex_none())
+        .child(text(value, 14.).min_w_0().truncate().font_weight(t::SEMIBOLD).text_color(t::text_strong()))
 }
 
 pub fn tooltip(message: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    lang::check(message);
     move |_, cx| cx.new(|_| Tooltip(message.into())).into()
 }
 
@@ -173,7 +181,12 @@ pub fn help_icon(id: &'static str, message: &'static str) -> Stateful<Div> {
         .tooltip(tooltip(message))
 }
 
-/// Micrômetros como "1,60".
+/// Micrômetros como "1,60" ou, em inglês, "1.60".
 pub fn mm(um: model::Um) -> String {
-    format!("{:.2}", um as f32 / 1000.).replace('.', ",")
+    let value = format!("{:.2}", um as f32 / 1000.);
+    if lang::now() == Lang::Portuguese {
+        value.replace('.', ",")
+    } else {
+        value
+    }
 }
