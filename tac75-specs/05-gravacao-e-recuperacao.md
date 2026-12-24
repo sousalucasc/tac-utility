@@ -46,7 +46,9 @@ Os passos 3 a 5 foram testados com o bootloader original rodando inteiro no tecl
 
 **Risco que sobra:** um firmware que trave antes da trava rodar, ou nela mesma. Nesse caso, só abrindo. Ver [firmware/README.md](../firmware/README.md).
 
-**Nada disto foi feito no seu teclado.** O procedimento vem de outra pessoa com a placa V0.1. O guia dela está em `repos/Aliceria_tac75modding/docs/`.
+## Por SWD, abrindo o teclado
+
+**Nada do que vem a seguir foi feito neste teclado.** O procedimento vem de outra pessoa com a placa V0.1. O guia dela está em `repos/Aliceria_tac75modding/docs/`.
 
 ## Antes de tudo: backup
 
