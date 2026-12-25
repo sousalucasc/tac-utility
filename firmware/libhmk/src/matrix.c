@@ -178,6 +178,10 @@ static uint16_t near_tick[NUM_KEYS];
 static struct {
   uint16_t reference;
   uint16_t quiet;
+  // Estava apertada enquanto a energia mudava: a mediana das outras acerta o
+  // repouso dela só por perto. Até soltar e medir de novo, só vale um aperto de
+  // verdade.
+  bool doubt;
   uint16_t step;
   // Quanto o repouso já caiu nesta soltura
   uint16_t fallen;
@@ -230,6 +234,10 @@ static void matrix_track_rest(int32_t common) {
     const int32_t reading = M_MAX(0, (int32_t)key_matrix[i].adc_filtered - common);
     const int32_t offset = reading - rest;
 
+    if (supply_changing && key_matrix[i].moving)
+      rest_track[i].doubt = true;
+    const bool doubt = rest_track[i].doubt;
+
     if (offset < -REST_DROP) {
       rest_track[i].fallen = (uint16_t)M_MIN(rest_track[i].fallen - offset, UINT16_MAX);
       if (rest_track[i].fallen > REST_HELD_DROP) {
@@ -250,16 +258,21 @@ static void matrix_track_rest(int32_t common) {
     if (rest_track[i].quiet >= REST_DOWN_QUIET)
       rest_track[i].fallen = 0;
 
+    if (doubt && !supply_changing && rest_track[i].quiet >= REST_START_QUIET &&
+        offset >= -REST_NOISE && offset <= REST_NOISE)
+      rest_track[i].doubt = false;
+
     const bool sink = !fast && offset <= -REST_DOWN_MIN;
     const bool down = offset < 0 && !any_moving &&
                       rest_track[i].quiet >= (sink ? REST_DOWN_QUIET : quiet);
     // Fora da fase inicial, uma tecla acionada só muda o repouso se mal saiu dele:
     // assim um repouso errado por pouco não a deixa presa.
-    const bool up = offset > 0 && offset <= REST_DRIFT_MAX && rest_track[i].quiet >= quiet &&
+    const bool up = offset > 0 && offset <= (doubt ? REST_START_PRESS : REST_DRIFT_MAX) &&
+                    rest_track[i].quiet >= (doubt ? REST_START_QUIET : quiet) &&
                     (fast || !key_matrix[i].is_pressed || offset <= NOISE_GATE_ON);
     if (!up && !down) {
       rest_track[i].step = 0;
-    } else if (++rest_track[i].step >= (sink ? REST_DOWN_STEP : step)) {
+    } else if (++rest_track[i].step >= (sink ? REST_DOWN_STEP : doubt ? REST_START_STEP : step)) {
       rest_track[i].step = 0;
       rest += up ? 1 : -1;
     }
@@ -560,7 +573,8 @@ void matrix_scan(void) {
       key->depth = shown;
     key->distance = (uint8_t)((uint32_t)shown * 255 / travel);
     key->is_pressed = key_is_down(&key->trigger) && !calibrating &&
-                      (!(rest_starting || rest_resettling || supply_changing) ||
+                      (!(rest_starting || rest_resettling || supply_changing ||
+                         rest_track[i].doubt) ||
                        reading > key->adc_rest_value + REST_START_PRESS);
   }
   if (calibrating) {

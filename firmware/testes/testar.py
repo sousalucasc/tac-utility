@@ -714,6 +714,9 @@ WHITE, BLACK = (255, 170, 127), (0, 0, 0)
 
 def usb(board, mounted=True, suspended=False):
     """O estado do USB que o TinyUSB guarda."""
+    # O computador busca cada relatório na hora: `movs r0, #1` e `bx lr`.
+    for name in ("tud_hid_n_ready", "tud_hid_n_report"):
+        board.uc.mem_write(SYM[name] & ~1, b"\x01\x20\x70\x47")
     at = SYM["_usbd_dev"]
     board.uc.mem_write(at, bytes([1 | 2 | suspended << 2, mounted]))
 
@@ -1047,6 +1050,69 @@ def test_tecla_segurada_enquanto_a_luz_muda():
     assert [on for on, _ in board.keys_sent] == [True, False], board.keys_sent
 
 
+def held_through(key, others, times):
+    """Segura `key` até a luz terminar de mudar, solta e devolve o que ficou."""
+    board = lit_board()
+    code = KEYS[key]
+    light = 0
+    for turn in range(times):
+        board.pressing[code] = SPAN
+        board.ticks(15, instructions=20_000)
+        if others:
+            for to in (SPAN, 0):
+                board.pressing[KEYS[others]] = to
+                board.ticks(25, instructions=20_000)
+        else:
+            light = 0 if light else 100
+            board.command(74, 255, 255, 255, light, 0)
+        # Até a cor parar e o repouso voltar ao passo normal.
+        last = None
+        while last != (last := leds(board)[0]) or board.uc.mem_read(SYM["supply_changing"], 1)[0]:
+            board.ticks(60, instructions=20_000)
+        board.pressing[code] = 0
+        board.ticks(400, instructions=20_000)
+        state = key_state(board, code)
+        true = board.adc[code]
+        assert not state[4], f"volta {turn}: {key} ficou presa, repouso {state[1]}, leitura {true}"
+        assert abs(state[1] - true) <= 12, f"volta {turn}: repouso {state[1]}, leitura {true}"
+    return board
+
+
+def test_fn_segurado_enquanto_a_luz_muda():
+    """O defeito da 1.09: Fn + L deixava o Fn preso, e cada L digitado depois trocava a luz de novo."""
+    held_through("Fn", "L", 4)
+
+
+def test_tecla_segurada_ate_a_luz_parar():
+    board = held_through("M", None, 4)
+    board.keys_sent.clear()
+    tap(board, KEYS["M"])
+    assert [on for on, _ in board.keys_sent] == [True, False], board.keys_sent
+
+
+def test_liga_com_a_luz_ja_gravada():
+    """Ligar o teclado com a luz salva no máximo: nada dispara, e as teclas funcionam."""
+    flash = new_flash()
+    board = ready(boot(flash))
+    board.command(65)
+    sensitive(board)
+    assert board.command(74, 255, 255, 255, 100, 1)[0] == 74
+    board.off()
+    board = boot(flash, fast=True)
+    powered_by_leds(board)
+    ready(board)
+    usb(board)
+    board.ticks(3000, instructions=20_000)
+    assert settles(board, [WHITE] * 83 + [BLACK] * 3), leds(board)[0]
+    assert not board.keys_sent, board.keys_sent[:4]
+    for name in ("Fn", "L", "B", "Fn"):
+        board.keys_sent.clear()
+        tap(board, KEYS[name])
+        state = key_state(board, KEYS[name])
+        assert not state[4] and abs(state[1] - board.adc[KEYS[name]]) <= 12, (name, state, board.adc[KEYS[name]])
+        assert len(board.keys_sent) == (0 if name == "Fn" else 2), (name, board.keys_sent)
+
+
 def test_queda_de_energia_sem_aviso():
     """Todas as teclas sobem de uma vez, sem a luz ter mudado: nada fica preso."""
     board = ready(boot(new_flash()))
@@ -1257,7 +1323,7 @@ def comes_from(version, light=(255, 255, 255, 0)):
     flash = new_flash()
     flash[CONFIRM - FLASH :] = zlib.decompress((Path(__file__).parent / f"memoria-{version}.z").read_bytes())
     board = ready(boot(flash))
-    assert board.command(0)[1:3] == b"\x09\x01"
+    assert board.command(0)[1:3] == b"\x10\x01"
     changed = struct.pack("<5H4B", 1230, 100, 200, 300, 250, 1, 1, 3, 0)
     for profile in range(4):
         for key in ("K", "Z"):

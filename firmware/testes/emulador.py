@@ -329,7 +329,8 @@ class Board:
         assert self.call("command_enqueue", buffer, 64)
         for _ in range(3000):
             self.tick()
-            if self.uc.mem_read(self.sym["command_response_pending"], 1)[0]:
+            # A resposta fica pronta quando o pedido acaba, mesmo que já tenha sido enviada.
+            if not self.uc.mem_read(self.sym["command_request_pending"], 1)[0]:
                 break
         else:
             raise AssertionError("o firmware não respondeu")

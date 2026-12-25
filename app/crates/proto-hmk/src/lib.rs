@@ -48,6 +48,8 @@ pub fn position(key: usize) -> u8 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
     Identity,
+    /// Liga de novo, e mede o repouso das teclas. Não responde.
+    Reboot,
     Profile,
     Options,
     SelectProfile(u8),
@@ -106,6 +108,7 @@ impl Request {
     fn id(&self) -> u8 {
         match self {
             Request::Identity => 0,
+            Request::Reboot => 1,
             Request::Sensors { .. } => 5,
             Request::Profile => 8,
             Request::Options => 9,
