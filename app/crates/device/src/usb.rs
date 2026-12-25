@@ -7,7 +7,7 @@ use std::{
 };
 
 use hidapi::{HidApi, HidDevice};
-use model::Settings;
+use model::{Light, Settings};
 use proto_akko::{Identity, KeyboardEvent, ProfileIndex, Reply, Request, PID, VID};
 
 use crate::{
@@ -326,6 +326,10 @@ impl Keyboard for UsbKeyboard {
 
     fn select_profile(&mut self, profile: ProfileIndex) -> Result<(), LinkError> {
         self.get_mut().select_profile(profile)
+    }
+
+    fn set_light(&mut self, light: Light, save: bool) -> Result<Option<Light>, LinkError> {
+        self.get_mut().set_light(light, save)
     }
 
     fn begin(&mut self) -> Result<(), LinkError> {

@@ -4,12 +4,14 @@ pub mod binding;
 pub mod engine;
 pub mod history;
 pub mod layout;
+pub mod light;
 mod switches;
 
 pub use binding::{Binding, Layer, Map, CATALOG};
 pub use engine::KeyEngine;
 pub use history::History;
 pub use layout::{Key, KEYS};
+pub use light::Light;
 pub use switches::{LISTED, SWITCHES};
 
 pub type Um = u16;

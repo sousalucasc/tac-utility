@@ -19,14 +19,15 @@ use gpui::{
     Stateful, Window,
 };
 use model::{
-    Binding, History, KeyEngine, KeySettings, Layer, Map, Settings, Um, KEYS, MAX_DEADZONE, MAX_SENSITIVITY, MIN_STEP,
-    SPACER_STEP,
+    light::parse_hex, Binding, History, KeyEngine, KeySettings, Layer, Light, Map, Settings, Um, KEYS, MAX_DEADZONE,
+    MAX_SENSITIVITY, MIN_STEP, SPACER_STEP,
 };
 
 use crate::{
     firmware::Update,
     icons::Icon,
     lang::{tr, trf},
+    light::Lighting,
     motion::{Motion, Moving},
     theme as t,
     widgets::{button, heading, icon_button, mm, text, toggle, tooltip, Tone},
@@ -103,7 +104,7 @@ impl Page {
 
     /// Ainda não tem conteúdo.
     pub fn is_planned(self) -> bool {
-        matches!(self, Page::Rgb | Page::Advanced | Page::Gamepad | Page::Help)
+        matches!(self, Page::Advanced | Page::Gamepad | Page::Help)
     }
 }
 
@@ -172,12 +173,15 @@ struct Drag {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Target {
+pub enum Target {
     Field(Field),
     /// Nome de um perfil.
     Name(usize),
     /// Busca da tela Remapear.
     Search,
+    /// Código da cor da luz.
+    Color,
+    Brightness,
 }
 
 struct Edit {
@@ -218,6 +222,7 @@ pub struct Studio {
     /// Resultado da última exportação ou importação.
     pub file_message: Option<String>,
     pub depth: Um,
+    pub light: Lighting,
 
     pub engine: KeyEngine,
     pub update: Update,
@@ -270,6 +275,7 @@ impl Studio {
             demo_active: 0,
             file_message: None,
             depth: 0,
+            light: Lighting::default(),
 
             engine: KeyEngine::default(),
             update: Update::Idle,
@@ -357,9 +363,11 @@ impl Studio {
                     && snapshot.matches(&self.profile.settings)
                     && k.snapshot.profile == snapshot.profile =>
             {
+                snapshot.light.into_iter().for_each(|light| self.light.show(light));
                 k.snapshot = *snapshot;
             }
             (Event::Connected(snapshot), _) => {
+                self.light.show(snapshot.light.unwrap_or(Light::OFF));
                 self.edit = None;
                 self.drag = None;
                 self.calibration = Calibration::Idle;
@@ -396,6 +404,13 @@ impl Studio {
                 }
                 k.snapshot = *snapshot;
             }
+            (Event::Light(id, light), Source::Keyboard(k)) => {
+                k.snapshot.light = light.or(k.snapshot.light);
+                // Outra cor já está a caminho.
+                if id == self.light.id {
+                    k.snapshot.light.into_iter().for_each(|light| self.light.show(light));
+                }
+            }
             (Event::Backup(backup), Source::Keyboard(k)) => k.backup = Some(backup),
             (Event::Presses(presses), Source::Keyboard(_)) => {
                 if let Calibration::Bottom(done) = &mut self.calibration {
@@ -414,7 +429,12 @@ impl Studio {
                 };
             }
             (
-                Event::Applied(..) | Event::Rejected(..) | Event::Backup(_) | Event::Calibration(_) | Event::Presses(_),
+                Event::Applied(..)
+                | Event::Rejected(..)
+                | Event::Backup(_)
+                | Event::Light(..)
+                | Event::Calibration(_)
+                | Event::Presses(_),
                 Source::Demo,
             ) => {}
             (Event::Depth(key, depth), Source::Keyboard(k)) => {
@@ -542,7 +562,7 @@ impl Studio {
         self.keyboard_data().map_or(settings.clone(), |k| k.snapshot.accept(settings))
     }
 
-    fn send(&self, command: Command) {
+    pub fn send(&self, command: Command) {
         if let Some(writer) = &self.writer {
             writer.send(command);
         }
@@ -671,7 +691,17 @@ impl Studio {
 
     /// Texto da busca enquanto é digitado.
     pub fn searching(&self) -> Option<&str> {
-        self.edit.as_ref().filter(|e| e.target == Target::Search).map(|e| e.value.as_str())
+        self.typing(Target::Search)
+    }
+
+    pub fn typing(&self, target: Target) -> Option<&str> {
+        self.edit.as_ref().filter(|e| e.target == target).map(|e| e.value.as_str())
+    }
+
+    /// Começa a digitar um valor novo.
+    pub fn start_typing(&mut self, target: Target) {
+        self.commit_edit();
+        self.edit = Some(Edit { target, value: String::new() });
     }
 
     pub fn reset_layer(&mut self) {
@@ -930,6 +960,7 @@ impl Studio {
 
     fn end_drag(&mut self) {
         self.painting = None;
+        self.end_light_drag();
         if let Some(drag) = self.drag.take() {
             if drag.field == Field::Simulation {
                 self.set_value(Field::Simulation, 0);
@@ -1057,6 +1088,10 @@ impl Studio {
             }
             Target::Name(index) => self.rename(index, &edit.value),
             Target::Search => self.search = edit.value,
+            Target::Color => parse_hex(&edit.value).into_iter().for_each(|color| self.choose_color(color)),
+            Target::Brightness => edit.value.parse().into_iter().for_each(|value: u16| {
+                self.choose_brightness(value.min(100) as u8);
+            }),
         }
     }
 
@@ -1088,6 +1123,8 @@ impl Studio {
             _ => {
                 let typed = stroke.key_char.as_deref().unwrap_or(&stroke.key);
                 let (ok, limit) = match edit.target {
+                    Target::Color => (typed.chars().all(|c| c.is_ascii_hexdigit() || c == '#'), 7),
+                    Target::Brightness => (typed.chars().all(|c| c.is_ascii_digit()), 3),
                     Target::Field(_) => (typed.chars().all(|c| c.is_ascii_digit() || c == ',' || c == '.'), 4),
                     // Sem `key_char`, a tecla não escreve nada, como as setas.
                     Target::Name(_) | Target::Search => {
@@ -1536,12 +1573,14 @@ impl Studio {
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
                     // O botão foi solto fora da janela.
-                    if this.drag.is_some() || this.painting.is_some() {
+                    if this.drag.is_some() || this.painting.is_some() || this.light.is_dragging() {
                         this.end_drag();
                         cx.notify();
                     }
                 } else if let Some(field) = this.drag.as_ref().map(|d| d.field) {
                     this.drag_to(field, event.position);
+                    cx.notify();
+                } else if this.drag_light(event.position) {
                     cx.notify();
                 }
             }))
@@ -1644,7 +1683,7 @@ pub fn version(v: u16) -> String {
 pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp) {
     let dir = std::path::PathBuf::from(std::env::var("TAC75_CAPTURA").unwrap_or_else(|_| "capturas".into()));
     std::fs::create_dir_all(&dir).expect("pasta das capturas");
-    let scenes: [(&str, fn(&mut Studio)); 24] = [
+    let scenes: [(&str, fn(&mut Studio)); 28] = [
         ("01-rapidas", |s| s.page = Page::Quick),
         ("01b-rapidas-selecao", |s| {
             s.selected = [true; COUNT];
@@ -1742,7 +1781,18 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
         ("14-firmware-aviso", |s| s.update = Update::Confirm(device::update::Image::own())),
         ("15-firmware-gravando", |s| s.on_event(Event::Updating(Step::Sending, 0.45))),
         ("16-firmware-pronto", |s| s.on_event(Event::Updated(device::update::Target::Own, Ok(())))),
-        ("06-planejada", |s| s.go(Page::Rgb)),
+        ("06-planejada", |s| s.go(Page::Advanced)),
+        ("17-luz-akko", |s| s.go(Page::Rgb)),
+        ("17b-luz", |s| {
+            s.update = Update::Idle;
+            s.on_event(Event::Connected(Box::new(Snapshot::example_own(Settings::default()))));
+            s.go(Page::Rgb);
+        }),
+        ("17c-luz-cor", |s| {
+            s.choose_color([128, 0, 255]);
+            s.choose_brightness(80);
+        }),
+        ("17d-luz-clara", |s| s.choose_color([255, 214, 153])),
     ];
     // Com `TAC75_TECLADO=1`, mostra os valores do teclado conectado.
     let keyboard: [(&str, fn(&mut Studio)); 8] = [

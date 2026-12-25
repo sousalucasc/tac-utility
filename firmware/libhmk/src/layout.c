@@ -14,6 +14,7 @@
  */
 
 #include "layout.h"
+#include "light.h"
 
 #include "advanced_keys.h"
 #include "deferred_actions.h"
@@ -109,6 +110,11 @@ static uint8_t active_keycodes[NUM_KEYS];
 static uint8_t advanced_key_indices[NUM_LAYERS][NUM_KEYS];
 // Same as `active_keycodes` but for advanced keys
 static uint8_t active_advanced_keys[NUM_KEYS];
+
+// Trava da tecla Windows
+static bool win_locked;
+
+bool layout_win_locked(void) { return win_locked; }
 
 void layout_init(void) { layout_load_advanced_keys(); }
 
@@ -264,6 +270,8 @@ bool layout_set_profile(uint8_t profile) {
 void layout_register(uint8_t key, uint8_t keycode) {
   if (keycode == KC_NO)
     return;
+  if (win_locked && (keycode == KC_LEFT_GUI || keycode == KC_RIGHT_GUI))
+    return;
 
   switch (keycode) {
   case HID_KEYCODE_RANGE:
@@ -294,6 +302,14 @@ void layout_register(uint8_t key, uint8_t keycode) {
 
   case SP_PROFILE_NEXT:
     layout_set_profile((eeconfig->current_profile + 1) % NUM_PROFILES);
+    break;
+
+  case SP_WIN_LOCK:
+    win_locked = !win_locked;
+    break;
+
+  case SP_LIGHT_TOGGLE:
+    light_toggle();
     break;
 
   case SP_BOOT:

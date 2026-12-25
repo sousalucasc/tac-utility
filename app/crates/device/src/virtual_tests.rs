@@ -12,7 +12,7 @@ use std::{
 };
 
 use futures_channel::mpsc::UnboundedReceiver;
-use model::{Binding, KeySettings, Layer, Settings, KEYS};
+use model::{Binding, KeySettings, Layer, Light, Settings, KEYS};
 use proto_hmk::{position, Reply, Request};
 
 use crate::{
@@ -549,4 +549,56 @@ fn app_troca_e_reconecta_sozinho() {
     assert_eq!(problem, crate::Problem::Link(LinkError::Updating));
     app.send(Command::Install(Image::own()));
     app.until(|e| matches!(e, Event::Connected(_)).then_some(()));
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn luz_mostra_no_arraste_e_grava_ao_soltar() {
+    let board = Virtual::new();
+    let (mut app, first) = App::open(&board, "luz");
+    assert_eq!(first.light, Some(Light::OFF), "sai de fábrica apagada");
+    let color = |n: u8| Light { color: [n, 0, 255], brightness: 80 };
+    for n in 1..=20 {
+        app.send(Command::Light { id: n as u64, light: color(n), save: false });
+    }
+    app.send(Command::Light { id: 21, light: color(21), save: true });
+    app.send(Command::Light { id: 22, light: color(22), save: false });
+    let saved = app.until(|e| match e {
+        Event::Light(id, light) => Some((id, light)),
+        _ => None,
+    });
+    assert_eq!(saved, (21, Some(color(21))), "o que pede para gravar nunca é pulado");
+
+    // Com uma cor só mostrada, os ajustes das teclas ainda gravam sem conflito.
+    let mut target = first.settings.clone();
+    target.keys[0].actuation = 900;
+    let now = app.apply(1, &target).expect("grava");
+    assert_eq!(now.light, Some(color(22)));
+
+    app.send(Command::Light { id: 23, light: Light { brightness: 101, ..color(1) }, save: true });
+    let refused = app.until(|e| match e {
+        Event::Light(23, light) => Some(light),
+        _ => None,
+    });
+    assert_eq!(refused, None);
+    drop(app);
+    board.power_cycle();
+    assert_eq!(board.read().light, Some(color(21)), "vale a última gravada");
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn atalho_da_luz_aparece_no_app() {
+    let board = Virtual::new();
+    let (mut app, first) = App::open(&board, "atalho-luz");
+    assert_eq!(first.settings.map(Layer::Fn)[key("L")], Binding::LIGHT_TOGGLE);
+    board.hold("Fn", 600);
+    board.wait(20);
+    board.press("L", 600, 600);
+    board.hold("Fn", 0);
+    let now = app.until(|e| match e {
+        Event::Connected(s) if s.light != first.light => Some(*s),
+        _ => None,
+    });
+    assert_eq!(now.light, Some(Light { brightness: 50, ..Light::OFF }));
 }

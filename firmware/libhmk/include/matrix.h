@@ -78,6 +78,23 @@ typedef struct {
 // Key matrix
 extern key_state_t key_matrix[NUM_KEYS];
 
+/**
+ * @brief Check whether any key is away from its rest position
+ *
+ * @return true if there is one
+ */
+bool matrix_any_moving(void);
+
+/**
+ * @brief Tell that the supply of the sensors is about to change
+ *
+ * Durante a mudança, o repouso de todas as teclas a acompanha, e só um aperto de
+ * verdade é enviado.
+ *
+ * @return None
+ */
+void matrix_supply_change(void);
+
 //--------------------------------------------------------------------+
 // Key Matrix API
 //--------------------------------------------------------------------+

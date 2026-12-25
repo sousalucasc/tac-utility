@@ -1,4 +1,4 @@
-use model::{Binding, Layer, Map, Settings, Um, GENERIC_SWITCH, KEYS, SWITCHES};
+use model::{Binding, Layer, Light, Map, Settings, Um, GENERIC_SWITCH, KEYS, SWITCHES};
 use proto_akko::{Options, ProfileIndex};
 
 use crate::{akko, own, Keyboard, Problem};
@@ -15,6 +15,8 @@ pub struct Snapshot {
     pub profile: ProfileIndex,
     pub polling_hz: u16,
     pub settings: Settings,
+    /// `None` se o app não souber mudar a luz deste firmware.
+    pub light: Option<Light>,
     pub firmware: Firmware,
 }
 
@@ -75,20 +77,37 @@ impl Snapshot {
     }
 
     pub fn supports(&self, binding: Binding) -> bool {
-        !self.is_own() || own::supports(binding)
+        let since = match binding {
+            Binding::LIGHT_TOGGLE => proto_hmk::LIGHT_TOGGLE,
+            Binding::WIN_LOCK => proto_hmk::LIGHT,
+            _ => 0,
+        };
+        match self.is_own() {
+            true => self.version >= since && own::supports(binding),
+            false => binding != Binding::LIGHT_TOGGLE,
+        }
     }
 
     /// Mapa de fábrica neste firmware.
     pub fn factory(&self, layer: Layer) -> Map {
-        layer.defaults().map(|b| if self.supports(b) { b } else { Binding::NONE })
+        let mut map = layer.defaults().map(|b| if self.supports(b) { b } else { Binding::NONE });
+        if layer == Layer::Fn && self.supports(Binding::LIGHT_TOGGLE) {
+            let l = KEYS.iter().position(|k| k.label == "L").unwrap();
+            map[l] = Binding::LIGHT_TOGGLE;
+        }
+        map
     }
 
     /// Traz ajustes de um arquivo, que pode ser do outro firmware, para o que
     /// este sabe fazer.
     pub fn accept(&self, mut settings: Settings) -> Settings {
         for layer in Layer::ALL {
-            for binding in settings.map_mut(layer) {
-                if !self.supports(*binding) {
+            let (defaults, factory) = (layer.defaults(), self.factory(layer));
+            for (key, binding) in settings.map_mut(layer).iter_mut().enumerate() {
+                // Quem nunca mexeu na tecla fica com a de fábrica deste firmware.
+                if *binding == defaults[key] {
+                    *binding = factory[key];
+                } else if !self.supports(*binding) {
                     *binding = Binding::NONE;
                 }
             }
@@ -116,6 +135,7 @@ impl Snapshot {
             version: 0x0503,
             profile: ProfileIndex::new(0).unwrap(),
             polling_hz: 8000,
+            light: None,
             firmware: Firmware::Akko(Akko {
                 options: Options { second_fn: true, anti_mistouch: false, rt_stability: 0 },
                 modes: settings.keys.map(|k| if k.rapid_trigger { RAPID_TRIGGER } else { 0 }),
@@ -128,8 +148,9 @@ impl Snapshot {
     /// O mesmo, com o firmware próprio.
     pub fn example_own(settings: Settings) -> Self {
         let firmware = Firmware::Own { confirmed: true };
-        let mut snapshot =
-            Snapshot { version: crate::update::Image::OWN_VERSION, firmware, ..Self::example(settings.clone()) };
+        let version = crate::update::Image::OWN_VERSION;
+        let light = Some(Light::OFF);
+        let mut snapshot = Snapshot { version, firmware, light, ..Self::example(settings.clone()) };
         snapshot.settings = snapshot.accept(settings);
         snapshot
     }

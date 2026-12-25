@@ -7,10 +7,11 @@ use device::{
     Command, Event, LinkError, Problem, Snapshot, Stage, WriteError, Writer,
 };
 use gpui::{point, px, size, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
-use model::{Binding, KeySettings, Layer, Settings, KEYS};
+use model::{Binding, KeySettings, Layer, Light, Settings, KEYS};
 
 use crate::{
     lang::{self, Lang},
+    light::LightPart,
     studio::{Calibration, Field, Page, Studio, COUNT},
 };
 
@@ -1084,4 +1085,120 @@ fn nomes_padrao_guardados_antes_acompanham_o_idioma(cx: &mut TestAppContext) {
         assert_eq!([0, 1, 2].map(|i| s.profile_name(i)), ["Profile 1", "osu!", "Profile 3"]);
     });
     std::fs::remove_file(file).unwrap();
+}
+
+/// Todos os pedidos de luz desde a última vez.
+fn lights(commands: &Receiver<Command>) -> Vec<(u64, Light, bool)> {
+    commands
+        .try_iter()
+        .map(|c| match c {
+            Command::Light { id, light, save } => (id, light, save),
+            _ => panic!("só a luz muda"),
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_luz_acompanha_o_arraste_e_so_grava_ao_soltar(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    go(&studio, cx, Page::Rgb);
+    cx.simulate_resize(size(px(1440.), px(1200.)));
+    cx.run_until_parked();
+    let at = |cx: &mut VisualTestContext, part, x: f32, y: f32| {
+        let b = studio.read_with(cx, |s, _| s.light.track(part)).expect("controle na tela");
+        point(b.origin.x + b.size.width * x, b.origin.y + b.size.height * y)
+    };
+    // Matiz em x: um terço é o verde. No topo, cor pura; embaixo, branco.
+    let path = [(0., 0.), (0.2, 0.5), (1. / 3., -0.1)].map(|(x, y)| at(cx, LightPart::Color, x, y));
+    drag(cx, &path);
+    let sent = lights(&commands);
+    assert!(sent.len() >= 3 && sent[..sent.len() - 1].iter().all(|(_, _, save)| !save), "{sent:?}");
+    let (id, last, saved) = *sent.last().unwrap();
+    assert!(saved);
+    assert_eq!(last, Light { color: [0, 255, 0], brightness: 50 }, "escolher a cor também acende");
+    studio.update(cx, |s, _| {
+        s.on_event(Event::Light(id - 1, Some(Light::OFF)));
+        assert_eq!(s.light.now, last, "a resposta atrasada não desfaz a cor");
+        s.on_event(Event::Light(id, Some(last)));
+        assert_eq!(s.light.now, last);
+    });
+
+    let path = [0.5, 0.9, 0.25].map(|x| at(cx, LightPart::Brightness, x, 0.5));
+    drag(cx, &path);
+    let sent = lights(&commands);
+    assert_eq!(sent.last().unwrap().1, Light { brightness: 25, ..last });
+
+    // Passar o mouse depois de soltar não muda mais nada.
+    let far = at(cx, LightPart::Brightness, 1., 0.5);
+    cx.simulate_mouse_move(far, None, Modifiers::default());
+    assert!(lights(&commands).is_empty());
+
+    // O teclado recusou: vale o que ele tem.
+    studio.update(cx, |s, _| {
+        let id = s.light.id;
+        s.on_event(Event::Light(id, None));
+        assert_eq!(s.light.now, last);
+    });
+}
+
+#[gpui::test]
+fn luz_por_botao_paleta_e_codigo(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    go(&studio, cx, Page::Rgb);
+    cx.simulate_resize(size(px(1440.), px(1200.)));
+    cx.run_until_parked();
+    let press = |cx: &mut VisualTestContext, what: &'static str| {
+        let at = cx.debug_bounds(what).unwrap_or_else(|| panic!("{what} na tela")).center();
+        click(cx, at);
+        cx.run_until_parked();
+    };
+    let now = |cx: &mut VisualTestContext| {
+        let sent = lights(&commands);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].2);
+        assert_eq!(studio.read_with(cx, |s, _| s.light.now), sent[0].1);
+        (sent[0].1.color, sent[0].1.brightness)
+    };
+    press(cx, "cor-2");
+    assert_eq!(now(cx), ([255, 0, 0], 50));
+    press(cx, "luz-ligada");
+    assert_eq!(now(cx), ([255, 0, 0], 0));
+    press(cx, "luz-ligada");
+    assert_eq!(now(cx), ([255, 0, 0], 50));
+    press(cx, "codigo-da-cor");
+    cx.simulate_keystrokes("# 0 0 8 0 f f enter");
+    assert_eq!(now(cx), ([0, 128, 255], 50));
+    press(cx, "codigo-da-cor");
+    cx.simulate_keystrokes("1 2 enter");
+    assert!(lights(&commands).is_empty(), "código pela metade não vale");
+    press(cx, "brilho");
+    cx.simulate_keystrokes("2 5 0 enter");
+    assert_eq!(now(cx), ([0, 128, 255], 100));
+}
+
+#[gpui::test]
+fn luz_so_com_firmware_que_sabe(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    let mut old = own();
+    (old.version, old.light) = (0x0106, None);
+    for source in [old, snapshot()] {
+        studio.update(cx, |s, _| {
+            s.on_event(Event::Disconnected(Problem::Link(LinkError::Lost)));
+            s.on_event(Event::Connected(source));
+            assert!(!s.has_light());
+            s.choose_color([255, 0, 0]);
+            s.toggle_light();
+            assert!(!s.light.now.is_on());
+        });
+        assert!(commands.try_recv().is_err());
+    }
+    // A trava chegou junto com a luz.
+    let mut old = own();
+    old.version = 0x0106;
+    assert!(!old.supports(Binding::WIN_LOCK) && own().supports(Binding::WIN_LOCK));
+    // O atalho da luz veio depois, e o firmware da Akko não o conhece.
+    old.version = 0x0108;
+    assert!(old.supports(Binding::WIN_LOCK) && !old.supports(Binding::LIGHT_TOGGLE));
+    assert!(own().supports(Binding::LIGHT_TOGGLE) && !snapshot().supports(Binding::LIGHT_TOGGLE));
+    assert_eq!(own().factory(Layer::Fn)[index("L")], Binding::LIGHT_TOGGLE);
 }

@@ -9,7 +9,7 @@ use std::{
 };
 
 use futures_channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
-use model::{Settings, Um, KEYS};
+use model::{Light, Settings, Um, KEYS};
 use proto_akko::ProfileIndex;
 
 use crate::{
@@ -42,6 +42,9 @@ pub enum Event {
     /// novo não recebem resposta.
     Applied(u64, Box<Snapshot>),
     Rejected(u64, WriteError, Box<Snapshot>),
+    /// Luz do teclado depois do último pedido com este número. `None` se ele não
+    /// aceitou.
+    Light(u64, Option<Light>),
     Calibration(Stage),
     /// Apertos completos de cada tecla. Só o firmware próprio conta.
     Presses(Box<[u8; KEYS.len()]>),
@@ -72,6 +75,12 @@ pub enum Command {
         settings: Box<Settings>,
     },
     SelectProfile(ProfileIndex),
+    /// Muda a luz. Sem `save`, só mostra: serve para arrastar os controles.
+    Light {
+        id: u64,
+        light: Light,
+        save: bool,
+    },
     StartCalibration,
     FinishCalibration,
     CancelCalibration,
@@ -245,6 +254,18 @@ fn session(
                             known = now;
                             emit(Event::Rejected(id, error, Box::new(known.clone())));
                         }
+                    }
+                }
+                // Um pedido mais novo já traz a cor final, mas não pode deixar de gravar.
+                Command::Light { save, .. } if matches!(queue.peek(), Some(Command::Light { save: next, .. }) if *next || !save) =>
+                    {}
+                Command::Light { id, light, save } => {
+                    let now = keyboard.set_light(light, save)?;
+                    if now.is_some() {
+                        known.light = now;
+                    }
+                    if save || now.is_none() {
+                        emit(Event::Light(id, now));
                     }
                 }
                 Command::SelectProfile(profile) if calibrating.is_none() => {

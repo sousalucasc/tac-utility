@@ -218,6 +218,13 @@ class Board:
             uc.reg_write(register, value)
         return result
 
+    def call_stack(self, target, args, more):
+        """Como `call`, com os argumentos depois do quarto na pilha."""
+        address = self.sym[target] if isinstance(target, str) else target
+        sp = self.uc.reg_read(UC_ARM_REG_SP)
+        self.uc.mem_write((sp - 256) & ~7, struct.pack(f"<{len(more)}I", *more))
+        return self.call_at(address, *args)
+
     def bootloader(self):
         """Roda o bootloader original até ele decidir."""
         sp, pc = struct.unpack("<II", self.uc.mem_read(FLASH, 8))

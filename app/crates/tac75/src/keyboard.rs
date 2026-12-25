@@ -6,6 +6,7 @@ use model::{layout, Binding, KEYS};
 use crate::{
     drawing::switch_top,
     lang::{name, tr, trf},
+    light::{ink, lit_key},
     motion::Moving,
     studio::{Calibration, Page, Studio},
     theme as t,
@@ -69,6 +70,7 @@ impl Studio {
         let fill_in = |page: Page| match page {
             Page::Quick => rainbow(key.x),
             Page::Actuation => t::key_value(),
+            Page::Rgb => lit_key(self.light.now),
             Page::Calibration if calibrated => t::success().opacity(0.45),
             Page::Remap if self.is_remapped(self.layer, index) => t::key_value(),
             _ => t::key_fill(),
@@ -109,7 +111,7 @@ impl Studio {
             .border_1()
             .border_color(border)
             .bg(if self.page == Page::Switches { t::mix(fill, t::key_value(), chosen) } else { fill })
-            .text_color(t::text_strong())
+            .text_color(if self.page == Page::Rgb { ink(fill) } else { t::text_strong() })
             .cursor_pointer()
             .hover(|s| s.border_color(t::accent().opacity(0.6)))
             .overflow_hidden()

@@ -44,11 +44,12 @@ O repouso das suas teclas, na tabela 255, fica entre cerca de 2640 e 3020 [medid
 
 ## LEDs
 
-- 83 LEDs endereçáveis de 4 terminais, um por tecla, em cadeia.
+- 86 LEDs endereçáveis de 4 terminais em cadeia: 83 das teclas e, no fim, os três brancos. No firmware da Akko, 83 é Caps Lock, 84 é o modo Mac e 85 é a trava da tecla Windows [código].
 - Dados em **PA10**, função alternativa 5, saída da **SPI2** via DMA1 [código].
 - Buffer de 2064 bytes, ou seja, 86 posições de 24 bytes [código]. Cada bit de cor vira um byte de SPI.
-- A codificação `0xC0` (0) e `0xF0` (1), em ordem GRB, vem de uma placa irmã [plataforma].
-- PB13 é colocado em nível alto na mesma rotina. Pode ser a alimentação dos LEDs [suposição].
+- A codificação `0xC0` (0) e `0xF0` (1), em ordem GRB, está no código da 5.02 [código].
+- PB13 em nível alto liga a alimentação dos LEDs: ao dormir, a Akko manda tudo apagado e depois o põe em nível baixo [código].
+- O branco máximo da Akko é 254, 169 e 127 em vermelho, verde e azul [código].
 
 ## Outros pinos
 

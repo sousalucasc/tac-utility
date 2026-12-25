@@ -6,6 +6,8 @@ const NO: u8 = 0;
 const TRANSPARENT: u8 = 1;
 const FN: u8 = 0xC1;
 const PROFILE: u8 = 0xC8;
+const WIN_LOCK: u8 = 0xD5;
+const LIGHT_TOGGLE: u8 = 0xD6;
 
 /// Códigos HID de teclado, na ordem da libhmk a partir de 0x02.
 const KEYBOARD: [u8; 105] = [
@@ -52,6 +54,8 @@ pub fn binding(code: u8) -> Option<Binding> {
         MOUSE..=0x9F => Some(Binding([1, 0, code - MOUSE + 240, 0])),
         FN => Some(Binding::FN_KEY),
         PROFILE..=0xCB => Some(Binding::profile(code - PROFILE)),
+        WIN_LOCK => Some(Binding::WIN_LOCK),
+        LIGHT_TOGGLE => Some(Binding::LIGHT_TOGGLE),
         _ => None,
     }
 }
@@ -119,6 +123,8 @@ mod tests {
         assert_eq!(binding(values["SP_MOUSE_BUTTON_1"]), Some(Binding([1, 0, 240, 0])));
         assert_eq!(values["SP_MO_MIN"] | 1, FN);
         assert_eq!(values["SP_PF_MIN"], PROFILE);
+        assert_eq!(values["SP_WIN_LOCK"], WIN_LOCK);
+        assert_eq!(values["SP_LIGHT_TOGGLE"], LIGHT_TOGGLE);
     }
 
     #[test]

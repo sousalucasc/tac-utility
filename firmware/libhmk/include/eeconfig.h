@@ -16,6 +16,7 @@
 #pragma once
 
 #include "common.h"
+#include "light.h"
 #include "wear_leveling.h"
 
 //--------------------------------------------------------------------+
@@ -26,6 +27,8 @@
 #define EECONFIG_MAGIC_START 0x0A42494C
 // Magic number to identify the end of the configuration
 #define EECONFIG_MAGIC_END 0x0A4B4D48
+// Identifica a luz gravada
+#define EECONFIG_LIGHT_MARK 0x4C
 
 // Keyboard calibration configuration
 typedef struct __attribute__((packed)) {
@@ -105,6 +108,16 @@ typedef struct __attribute__((packed)) {
 
   // Magic number to identify the end of the configuration
   uint32_t magic_end;
+
+  // Desde a 1.08. Fica depois do fim para os ajustes das versões anteriores
+  // continuarem valendo, nos dois sentidos.
+  struct __attribute__((packed)) {
+    // `EECONFIG_LIGHT_MARK` se já foi gravada
+    uint8_t mark;
+    light_t value;
+    // Desde a 1.09: brilho ao ligar de novo. Acima de 100, nunca foi gravado.
+    uint8_t restore;
+  } light;
 } eeconfig_t;
 
 _Static_assert(
@@ -130,6 +143,16 @@ extern const eeconfig_t *eeconfig;
       .xinput_enabled = false,                                                 \
       .high_polling_rate_enabled = true,                                       \
   }
+#endif
+
+#if !defined(DEFAULT_LIGHT)
+// Branco, apagado
+#define DEFAULT_LIGHT {.color = {255, 255, 255}, .brightness = 0}
+#endif
+
+#if !defined(DEFAULT_BRIGHTNESS)
+// Brilho ao ligar pela primeira vez
+#define DEFAULT_BRIGHTNESS 50
 #endif
 
 #if !defined(DEFAULT_KEYMAPS)

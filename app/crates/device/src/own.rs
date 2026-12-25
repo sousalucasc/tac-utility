@@ -2,7 +2,7 @@
 
 use std::{collections::VecDeque, thread::sleep, time::Duration};
 
-use model::{Binding, KeySettings, Layer, Map, Settings, Um, KEYS};
+use model::{Binding, KeySettings, Layer, Light, Map, Settings, Um, KEYS};
 use proto_akko::ProfileIndex;
 use proto_hmk::{position, Reply, Request, POSITIONS};
 
@@ -73,6 +73,13 @@ impl<X: Exchange> Own<X> {
         Ok(self.ask(Request::Profile)?.and_then(|r| ProfileIndex::new(r[1])))
     }
 
+    fn light(&mut self, version: u16) -> Result<Option<Light>, LinkError> {
+        if version < proto_hmk::LIGHT {
+            return Ok(None);
+        }
+        Ok(self.ask(Request::Light)?.map(|r| proto_hmk::light(&r)))
+    }
+
     fn map(&mut self, profile: u8, layer: Layer) -> Result<Option<Map>, LinkError> {
         let mut codes = Vec::new();
         while codes.len() < POSITIONS {
@@ -133,7 +140,8 @@ impl<X: Exchange> Own<X> {
                     self.events.push_back(KeyEvent::CalibrationEnded);
                 }
             }
-        } else if self.profile()? != Some(known.profile) {
+        } else if self.profile()? != Some(known.profile) || self.light(known.version)? != known.light {
+            // Um atalho do teclado trocou o perfil, ou ligou ou desligou a luz.
             self.events.push_back(KeyEvent::Changed);
         }
         Ok(())
@@ -222,6 +230,7 @@ impl<X: Exchange> Keyboard for Own<X> {
             return Ok(None);
         };
         let settings = Settings { keys: std::array::from_fn(|k| keys[position(k) as usize]), main, fn_layer };
+        let light = self.light(identity.version)?;
         // Um atalho do teclado pode ter trocado o perfil no meio.
         if self.profile()? != Some(profile) {
             return Ok(None);
@@ -231,6 +240,7 @@ impl<X: Exchange> Keyboard for Own<X> {
             profile,
             polling_hz: proto_hmk::polling_hz(&options),
             settings,
+            light,
             firmware: Firmware::Own { confirmed: identity.confirmed },
         }))
     }
@@ -253,6 +263,13 @@ impl<X: Exchange> Keyboard for Own<X> {
 
     fn select_profile(&mut self, profile: ProfileIndex) -> Result<(), LinkError> {
         self.ask(Request::SelectProfile(profile.get())).map(|_| ())
+    }
+
+    fn set_light(&mut self, light: Light, save: bool) -> Result<Option<Light>, LinkError> {
+        if self.ask(Request::SetLight { light, save })?.is_none() {
+            return Ok(None);
+        }
+        Ok(self.ask(Request::Light)?.map(|r| proto_hmk::light(&r)))
     }
 
     /// Ler tudo prova que dá para falar com o firmware e, portanto, atualizá-lo.

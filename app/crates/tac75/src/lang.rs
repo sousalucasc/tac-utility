@@ -378,7 +378,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("Instalar de novo", "Reinstall"),
     ("Instalar", "Install"),
     ("Folga no fundo que funciona em qualquer velocidade, curva para o seu switch, calibração por aperto e Rapid Trigger contínuo.", "Bottom slack that works at any speed, a curve for your switch, press-based calibration and continuous Rapid Trigger."),
-    ("Não tem luzes, trava da tecla Windows, troca WASD nem roda do mouse.", "It has no lighting, Windows key lock, WASD swap or mouse wheel."),
+    ("A luz é de uma cor só, sem efeitos. Não tem troca WASD nem roda do mouse.", "The lighting is a single color, with no effects. It has no WASD swap or mouse wheel."),
     ("O teclado está em atualização e não digita até receber um firmware.", "The keyboard is in update mode and will not type until it receives a firmware."),
     ("Voltar para a 5.02 da Akko?", "Go back to Akko's 5.02?"),
     ("Atualizar o firmware próprio?", "Update the custom firmware?"),
@@ -408,6 +408,19 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("Vem com o app", "Included with the app"),
     ("SAÍDA DE EMERGÊNCIA", "EMERGENCY EXIT"),
     ("Só se o firmware próprio der problema. A 5.03 original não pode ser copiada; a única que dá para gravar de volta é a 5.02 oficial.", "Only if the custom firmware causes problems. The original 5.03 cannot be backed up; the only one that can be flashed back is the official 5.02."),
+
+    // Luz
+    ("Uma cor só para todas as teclas. Embaixo, ela fica mais clara, até o branco.", "One color for every key. Towards the bottom it gets paler, down to white."),
+    ("Brilho", "Brightness"),
+    ("Em 100%, a luz é igual à máxima do firmware da Akko. A cor troca aos poucos, para não mexer com os sensores.", "At 100%, the light matches the maximum of Akko's firmware. The color changes gradually, so it does not disturb the sensors."),
+    ("Fn + L liga e desliga a luz no teclado.", "Fn + L turns the light on and off from the keyboard."),
+    ("LEDs brancos", "White LEDs"),
+    ("Aceso com o Caps Lock ligado", "Lit while Caps Lock is on"),
+    ("Aceso com o Scroll Lock ligado", "Lit while Scroll Lock is on"),
+    ("Trava do Windows", "Windows lock"),
+    ("Fn + Win liga e desliga", "Fn + Win turns it on and off"),
+    ("Precisa do firmware 1.08. Atualize na tela Firmware.", "Needs firmware 1.08. Update on the Firmware screen."),
+    ("Com o firmware da Akko, a luz é ajustada no programa dela ou pelos atalhos com Fn.", "With Akko's firmware, the lighting is set in its own program or with the Fn shortcuts."),
 
     // Teclas e ações
     ("Letras e números", "Letters and numbers"),
@@ -440,6 +453,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("Perfil 3", "Profile 3"),
     ("Perfil 4", "Profile 4"),
     ("Trava Win", "Win Lock"),
+    ("Luz", "Light"),
     ("Luz +", "Light +"),
     ("Luz -", "Light -"),
     ("Vel. +", "Speed +"),

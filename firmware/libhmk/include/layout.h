@@ -46,6 +46,13 @@ void layout_load_advanced_keys(void);
 void layout_task(void);
 
 /**
+ * @brief Check whether the Windows keys are blocked by `SP_WIN_LOCK`
+ *
+ * @return true if they are blocked
+ */
+bool layout_win_locked(void);
+
+/**
  * @brief Manually register a key press
  *
  * @param key Key code

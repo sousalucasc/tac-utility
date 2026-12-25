@@ -22,6 +22,7 @@
 #include "hardware/hardware.h"
 #include "hid.h"
 #include "layout.h"
+#include "light.h"
 #include "matrix.h"
 #include "tusb.h"
 #include "wear_leveling.h"
@@ -47,6 +48,7 @@ int main(void) {
   xinput_init();
   layout_init();
   command_init();
+  light_init();
 
   tud_init(BOARD_TUD_RHPORT);
 
@@ -59,6 +61,7 @@ int main(void) {
     matrix_scan();
     layout_task();
     xinput_task();
+    light_task();
   }
 
   return 0;

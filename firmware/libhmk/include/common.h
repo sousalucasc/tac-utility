@@ -20,7 +20,7 @@
 //--------------------------------------------------------------------+
 
 // Versão do firmware do TAC75, e não da libhmk em que ele se baseia (1.8)
-#define FIRMWARE_VERSION 0x0106
+#define FIRMWARE_VERSION 0x0109
 // Outros firmwares usam o mesmo VID e PID. O app só fala com quem responde isto.
 #define FIRMWARE_ID "TAC75HE"
 

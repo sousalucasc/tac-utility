@@ -51,6 +51,7 @@ impl Studio {
             Page::Profiles => self.profiles(cx),
             Page::Remap => self.remap_screen(cx),
             Page::Firmware => self.firmware(cx),
+            Page::Rgb => self.light_screen(cx),
             page => planned(page),
         }
     }

@@ -19,9 +19,12 @@
 - **Calibração com um aperto** por tecla. Aperto raso, abaixo de 3/4 do fundo conhecido, não conta.
 - **4 perfis e camada Fn**, com as 83 teclas já no mapa.
 - **Trava contra firmware travado** (`guard.c`), explicada abaixo.
-- **Comandos novos**, de 64 a 72: atualização, aprovação, calibração, profundidade em µm, troca de perfil e sensores sem filtro. O `hmkconf` não serve para este firmware: o formato dos ajustes mudou.
+- **Luz de uma cor**, com brilho, desligada de fábrica. Fn + L liga e desliga (`light.c`, `leds.c`). A troca é gradual, e nada é enviado aos LEDs com uma tecla em movimento, a não ser que a cor ou um LED branco mude. No máximo, usa a mesma mistura de branco da Akko. Com o computador dormindo, os LEDs ficam sem energia.
+- **O repouso acompanha a energia dos LEDs.** Medido no teclado com branco: a luz sobe a leitura de todas as teclas juntas, 34 unidades a 10%, 110 a 50% e 200 a 100%, sem aumentar o ruído. Enquanto a luz muda, ou se mais da metade das teclas sair do lugar de uma vez, a mediana vai inteira para o repouso, e só um aperto de verdade é enviado.
+- **Três LEDs brancos:** Caps Lock, Scroll Lock e trava da tecla Windows, em Fn + Win.
+- **Comandos novos**, de 64 a 74: atualização, aprovação, calibração, profundidade em µm, troca de perfil, sensores sem filtro e luz. O `hmkconf` não serve para este firmware: o formato dos ajustes mudou.
 
-**O que ele não tem:** RGB, trava da tecla Windows, troca WASD e roda do mouse no teclado.
+**O que ele não tem:** efeitos de luz, troca WASD e roda do mouse no teclado.
 
 Defeitos da base corrigidos, todos achados pelo teclado virtual:
 

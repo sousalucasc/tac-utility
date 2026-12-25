@@ -81,8 +81,9 @@ Troque direto no teclado, por atalho. Exporte e importe em arquivo, e remapeie a
 | Rapid Trigger contínuo | ❌ | ✅ |
 | Switch diferente por tecla, com espaçador | ❌ | ✅ |
 | Direct Trigger | ❌ | Experimental |
-| Luzes (RGB) | Funcionam, mas o TEC não configura | ❌ |
-| Trava da tecla Windows, troca WASD/setas, roda do mouse | ✅ | ❌ |
+| Luzes (RGB) | Funcionam, mas o TEC não configura | Uma cor e o brilho, sem efeitos. Fn + L liga e desliga |
+| Trava da tecla Windows | ✅ | ✅ |
+| Troca WASD/setas, roda do mouse | ✅ | ❌ |
 
 ## Direct Trigger
 

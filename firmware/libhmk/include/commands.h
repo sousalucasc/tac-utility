@@ -17,6 +17,7 @@
 
 #include "common.h"
 #include "eeconfig.h"
+#include "light.h"
 #include "usb_descriptors.h"
 
 //--------------------------------------------------------------------+
@@ -50,6 +51,8 @@ typedef enum {
   COMMAND_DEPTHS,
   COMMAND_SET_PROFILE,
   COMMAND_RAW_READINGS,
+  COMMAND_GET_LIGHT,
+  COMMAND_SET_LIGHT,
 
   COMMAND_GET_KEYMAP = 128,
   COMMAND_SET_KEYMAP,
@@ -85,6 +88,12 @@ typedef struct __attribute__((packed)) {
 typedef eeconfig_calibration_t command_in_calibration_t;
 
 typedef eeconfig_options_t command_in_options_t;
+
+typedef struct __attribute__((packed)) {
+  light_t light;
+  // Sem gravar, a cor vale até desligar. Serve para arrastar os controles.
+  uint8_t save;
+} command_in_light_t;
 
 typedef struct __attribute__((packed)) {
   uint8_t profile;
@@ -147,6 +156,7 @@ typedef struct __attribute__((packed)) {
     command_in_analog_info_t analog_info;
     command_in_calibration_t calibration;
     command_in_options_t options;
+    command_in_light_t light;
     command_in_reset_profile_t reset_profile;
     command_in_duplicate_profile_t duplicate_profile;
     command_in_metadata_t metadata;
@@ -216,6 +226,8 @@ typedef struct __attribute__((packed)) {
     uint16_t depths[31];
     // For `COMMAND_RAW_READINGS`: sensores sem nenhum filtro, para diagnóstico
     uint16_t raw_readings[31];
+    // For `COMMAND_GET_LIGHT`
+    light_t light;
 
     // For `COMMAND_GET_KEYMAP`
     uint8_t keymap[63];

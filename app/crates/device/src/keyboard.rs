@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use model::{Settings, Um, KEYS};
+use model::{Light, Settings, Um, KEYS};
 use proto_akko::ProfileIndex;
 
 use crate::{LinkError, Snapshot};
@@ -44,6 +44,10 @@ pub trait Keyboard {
     fn send_changes(&mut self, now: &Snapshot, target: &Settings) -> Result<(), LinkError>;
 
     fn select_profile(&mut self, profile: ProfileIndex) -> Result<(), LinkError>;
+
+    /// Muda a luz. `None` se o firmware não tiver, ou não aceitar. Sem `save`, a
+    /// cor vale até desligar.
+    fn set_light(&mut self, light: Light, save: bool) -> Result<Option<Light>, LinkError>;
 
     /// Chamado uma vez, depois da primeira leitura boa.
     fn begin(&mut self) -> Result<(), LinkError>;

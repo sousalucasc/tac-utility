@@ -18,6 +18,7 @@
 #include "hardware/hardware.h"
 #include "commands.h"
 #include "keycodes.h"
+#include "light.h"
 #include "matrix.h"
 #include "tusb.h"
 #include "usb_descriptors.h"
@@ -254,6 +255,9 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
   if (instance == USB_ITF_RAW_HID && report_id == 0 &&
       report_type == HID_REPORT_TYPE_OUTPUT)
     command_enqueue(buffer, bufsize);
+  else if (instance == USB_ITF_KEYBOARD &&
+           report_type == HID_REPORT_TYPE_OUTPUT && bufsize > 0)
+    light_host_state(buffer[0]);
 }
 
 void tud_hid_report_complete_cb(uint8_t instance, const uint8_t *report,

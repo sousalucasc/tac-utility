@@ -9,11 +9,16 @@ import zlib
 from pathlib import Path
 from random import Random
 
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from unicorn.arm_const import UC_ARM_REG_SP
+
 from emulador import (
     APP,
     BUILD,
     FLASH,
     HEADER,
+    OFFICIAL,
+    RAM,
     ROOT,
     Board,
     Reset,
@@ -367,10 +372,17 @@ def test_aproveita_a_calibracao_da_akko():
         state = key_state(board, key)
         assert state[2] - state[1] == span - span // 20, (key, state, span)
     # O pico que a Akko guardou, na escala daqui, é o fundo.
-    for key, (_, rest, bottom) in calibration().items():
-        board.adc[key] += (rest - bottom) * 7 // 8
-    board.ticks(30)
-    assert all(key_state(board, key)[3] == 4000 for key in calibration())
+    # Em grupos: todas juntas seria uma mudança de energia, e não dedos.
+    keys = list(calibration().items())
+    for start in range(0, len(keys), 12):
+        group = keys[start : start + 12]
+        for key, (_, rest, bottom) in group:
+            board.adc[key] += (rest - bottom) * 7 // 8
+        board.ticks(30)
+        assert all(key_state(board, key)[3] == 4000 for key, _ in group), start
+        for key, (_, rest, bottom) in group:
+            board.adc[key] -= (rest - bottom) * 7 // 8
+        board.ticks(30)
     board.off()
     assert flash[0x32000:0x33000] == akko, "a área da Akko fica intocada"
 
@@ -696,6 +708,386 @@ def test_leituras_sem_filtro():
     assert reply[0] == 72 and reply[63] == m and struct.unpack_from("<H", reply, 1)[0] == REST + 123
 
 
+LED_BUFFER, LED_SIZE = "leds_buffer", 86 * 24
+WHITE, BLACK = (255, 170, 127), (0, 0, 0)
+
+
+def usb(board, mounted=True, suspended=False):
+    """O estado do USB que o TinyUSB guarda."""
+    at = SYM["_usbd_dev"]
+    board.uc.mem_write(at, bytes([1 | 2 | suspended << 2, mounted]))
+
+
+def leds(board):
+    """As cores no fio, de volta em vermelho, verde e azul."""
+    data = bytes(board.uc.mem_read(SYM[LED_BUFFER], LED_SIZE))
+    assert set(data) <= {0xC0, 0xF0}, set(data)
+    values = [sum((b == 0xF0) << 7 - i for i, b in enumerate(data[n : n + 8])) for n in range(0, LED_SIZE, 8)]
+    return [(values[i + 1], values[i], values[i + 2]) for i in range(0, len(values), 3)]
+
+
+def settles(board, want, ms=2500):
+    """As cores chegam a `want`? O tempo simulado é mais lento que o do teclado."""
+    for _ in range(ms // 10):
+        if leds(board) == want:
+            return True
+        board.ticks(10, instructions=20_000)
+    return False
+
+
+def host_leds(board, state):
+    at = RAM + 0x1F000
+    board.uc.mem_write(at, bytes([state]))
+    board.uc.mem_write(at + 0x100, struct.pack("<II", at, 1))
+    board.call_stack("tud_hid_set_report_cb", (0, 0, 2, at), (1,))
+
+
+def pin(board, port, number):
+    """Um pino como o firmware da Akko e o nosso o deixam: modo, tipo, força, resistor e função."""
+    r = lambda at: board.regs.get(port + at, 0)
+    two = lambda at: r(at) >> 2 * number & 3
+    return two(0), r(4) >> number & 1, two(8), two(0xC), r(0x20 + number // 8 * 4) >> number % 8 * 4 & 15
+
+
+def test_leds_iguais_aos_da_akko():
+    """Pinos, SPI, DMA e codificação das cores, comparados com o código da Akko rodando."""
+    akko = Board(bytearray(OFFICIAL.read_bytes().ljust(0x40000, b"\xff")), SYM)
+    akko.uc.reg_write(UC_ARM_REG_SP, RAM + 0x18000)
+    akko.call_at(0x080157FC)
+    ours = ready(boot(new_flash()))
+    gpioa, gpiob = 0x40020000, 0x40020400
+    assert pin(akko, gpioa, 10) == pin(ours, gpioa, 10) == (2, 0, 2, 1, 5)
+    assert pin(akko, gpiob, 13)[:4] == pin(ours, gpiob, 13)[:4]
+    assert akko.regs[gpiob + 0x18] == ours.regs[gpiob + 0x18] == 1 << 13, "liga a energia"
+    for at in (0x40003800, 0x40003804, 0x4000381C):
+        assert akko.regs[at] == ours.regs[at], f"SPI2 {at:#x}: {akko.regs[at]:#x} {ours.regs[at]:#x}"
+    # A Akko usa o canal 1 da DMA1; aqui ele é dos sensores, e os LEDs usam o 2.
+    # A prioridade, nos bits 12 e 13, é a única diferença.
+    channel = lambda b, at: [b.regs[at + i] for i in (0, 4, 8)]
+    mine, theirs = channel(ours, 0x4002601C), channel(akko, 0x40026008)
+    assert mine[0] & ~0x3000 == theirs[0] & ~0x3000 and mine[1] == theirs[1] == LED_SIZE and mine[2] == theirs[2]
+    assert ours.regs[0x40026020 + 8] == SYM[LED_BUFFER]
+    assert ours.regs[0x40026108] & 0x7F == akko.regs[0x40026104] & 0x7F == 0x0D
+    assert ours.regs[0x4002601C] >> 12 & 3 < ours.regs[0x40026008] >> 12 & 3, "os sensores passam na frente"
+    # A mesma cor, no máximo, dá os mesmos bytes.
+    for color in ((255, 255, 255), (255, 0, 0), (0, 255, 0), (0, 0, 255)):
+        akko.call_stack(0x0800717C, (0, 100, color[0], color[1]), (color[2],))
+        wire = bytes(akko.uc.mem_read(0x20000C9C, 24))
+        byte = lambda n: sum((wire[n + i] == 0xF0) << 7 - i for i in range(8))
+        usb(ours)
+        assert ours.command(74, *color, 100, 0)[0] == 74
+        want = (byte(8), byte(0), byte(16))
+        weights = [round(c * w) for c, w in zip(color, (1, 2 / 3, 0.498))]
+        assert all(0 <= g - w <= 1 for g, w in zip(weights, want)), (color, weights, want)
+        assert settles(ours, [tuple(weights)] * 83 + [BLACK] * 3), (color, leds(ours)[0], weights)
+
+
+def test_luz():
+    """Uma cor em todas as teclas, sem salto, e gravada só quando pedido."""
+    flash = new_flash()
+    board = ready(boot(flash))
+    board.command(65)
+    assert board.command(73)[:5] == bytes([73, 255, 255, 255, 0]), "sai de fábrica apagada"
+    usb(board)
+    board.ticks(50)
+    assert leds(board) == [BLACK] * 86
+    assert board.command(74, 255, 0, 0, 101, 1)[0] == 255, "brilho acima do máximo"
+    assert board.command(74, 255, 128, 0, 50, 0)[0] == 74
+    last, biggest = 0, 0
+    for _ in range(3000):
+        if last == 127:
+            break
+        board.tick(instructions=20_000)
+        red = leds(board)[82][0]
+        biggest, last = max(biggest, abs(red - last)), red
+    # Meia luz, e o 128 da tela é um quarto da luz, com o peso do verde.
+    assert settles(board, [(127, 21, 0)] * 83 + [BLACK] * 3), leds(board)
+    assert biggest <= 127 // 8 + 1, biggest
+    board.off()
+    board = ready(boot(flash, fast=True))
+    assert board.command(73)[1:5] == bytes([255, 255, 255, 0]), "sem gravar, vale até desligar"
+    assert board.command(74, 10, 20, 30, 40, 1)[0] == 74
+    board.off()
+    board = ready(boot(flash, fast=True))
+    assert board.command(73)[1:5] == bytes([10, 20, 30, 40])
+    assert board.command(3)[0] == 3
+    assert board.command(73)[1:5] == bytes([255, 255, 255, 0]), "volta ao padrão de fábrica"
+    assert not board.errors, board.errors
+
+
+def test_leds_brancos():
+    """Caps Lock, Scroll Lock e a trava do Windows, também com a luz apagada."""
+    board = ready(boot(new_flash()))
+    usb(board)
+    for state, want in ((2, (1, 0, 0)), (4, (0, 1, 0)), (1, (0, 0, 0)), (6, (1, 1, 0)), (0, (0, 0, 0))):
+        host_leds(board, state)
+        assert settles(board, [BLACK] * 83 + [WHITE if on else BLACK for on in want]), state
+
+    def tap(*names):
+        for name in names:
+            board.adc[KEYS[name]] = REST + SPAN
+            board.ticks(25)
+        for name in reversed(names):
+            board.adc[KEYS[name]] = REST
+            board.ticks(25)
+
+    def sent(name):
+        board.keys_sent.clear()
+        tap(name)
+        return len(board.keys_sent)
+
+    usb(board, mounted=False)
+    assert board.keys_sent == [] and sent("Win") == 2
+    board.keys_sent.clear()
+    tap("Fn", "Win")
+    assert board.keys_sent == []
+    board.adc[KEYS["Win"]] = REST + SPAN
+    board.ticks(25)
+    assert board.keys_sent == [], "a tecla Windows está travada"
+    board.adc[KEYS["Win"]] = REST
+    board.ticks(25)
+    assert sent("B") == 2
+    usb(board)
+    assert settles(board, [BLACK] * 85 + [WHITE])
+    usb(board, mounted=False)
+    tap("Fn", "Win")
+    board.keys_sent.clear()
+    tap("Win")
+    assert board.keys_sent[0][0], "destravou"
+    usb(board)
+    assert settles(board, [BLACK] * 86)
+
+
+def test_fn_l_liga_e_desliga_a_luz():
+    """O atalho apaga e devolve o mesmo brilho, também depois de desligar o teclado."""
+    flash = new_flash()
+    board = ready(boot(flash))
+    board.command(65)
+
+    def shortcut(board):
+        for name, to in (("Fn", SPAN), ("L", SPAN), ("L", 0), ("Fn", 0)):
+            board.adc[KEYS[name]] = REST + to
+            board.ticks(25)
+        return tuple(board.command(73)[1:5])
+
+    assert shortcut(board) == (255, 255, 255, 50), "a primeira vez liga pela metade"
+    assert board.command(74, 9, 8, 7, 80, 1)[0] == 74
+    assert shortcut(board) == (9, 8, 7, 0)
+    board.off()
+    board = ready(boot(flash, fast=True))
+    assert tuple(board.command(73)[1:5]) == (9, 8, 7, 0), "continua apagada"
+    assert shortcut(board) == (9, 8, 7, 80)
+    assert not board.keys_sent, "o atalho não digita"
+    board.adc[KEYS["L"]] = REST + SPAN
+    board.ticks(25)
+    assert len(board.keys_sent) == 1 and tuple(board.command(73)[1:5]) == (9, 8, 7, 80), "sem Fn, é só a letra"
+    assert not board.errors, board.errors
+
+
+def sends(board, ms):
+    """Quantas vezes as cores saem para os LEDs em `ms`."""
+    count = [0]
+    at = SYM["leds_send"]
+    hook = board.uc.hook_add(UC_HOOK_CODE, lambda *_: count.__setitem__(0, count[0] + 1), None, at, at)
+    board.ticks(ms)
+    board.uc.hook_del(hook)
+    return count[0]
+
+
+def test_luz_nao_atrapalha_as_teclas():
+    """Com uma tecla apertada nada sai para os LEDs, e o preparo é aos pedaços."""
+    board = ready(boot(new_flash()))
+    usb(board, mounted=False)
+    board.command(74, 255, 255, 255, 100, 0)
+    board.ticks(600)
+    repeats = sends(board, 3100)
+    assert 2 <= repeats <= 4, f"repete uma vez por segundo, e não {repeats} em 3"
+    board.adc[KEYS["D"]] = REST + SPAN
+    board.ticks(30)
+    assert sends(board, 2500) == 0
+    board.adc[KEYS["D"]] = REST
+    board.ticks(30)
+    # Instruções de cada volta que mexe na luz.
+    costs, count, start = [], [0], [0]
+    task, main = SYM["light_task"], SYM["guard_task"]
+    hooks = [board.uc.hook_add(UC_HOOK_CODE, lambda *_: count.__setitem__(0, count[0] + 1)),
+             board.uc.hook_add(UC_HOOK_CODE, lambda *_: start.__setitem__(0, count[0]), None, task, task),
+             board.uc.hook_add(UC_HOOK_CODE, lambda *_: costs.append(count[0] - start[0]) if start[0] else None, None,
+                               main, main)]
+    usb(board)
+    host_leds(board, 2)
+    board.ticks(30)
+    for hook in hooks:
+        board.uc.hook_del(hook)
+    print(f"        light_task: no máximo {max(costs)} instruções por volta")
+    # 1000 instruções são uns 5 µs.
+    assert max(costs) < 1000, max(costs)
+
+
+def test_acender_a_luz_nao_aciona():
+    """A corrente dos LEDs pode mexer com todos os sensores juntos, no tempo da troca de cor."""
+    board = ready(boot(new_flash()))
+    sensitive(board)
+    board.ticks(300)
+    board.keys_sent.clear()
+    rest = list(board.adc)
+    for shift in (40, 0, -40, 0):
+        before = board.adc[KEYS["B"]] - rest[KEYS["B"]]
+        for ms in range(1, 401):
+            now = before + (shift - before) * ms / 400
+            board.adc = [r + round(now) if key in KEYS.values() else r for key, r in enumerate(rest)]
+            board.tick(instructions=25_000)
+        board.ticks(600, instructions=25_000)
+        assert not board.keys_sent, (shift, board.keys_sent[:6])
+    move(board, KEYS["B"], REST + SPAN, 10)
+    board.ticks(20)
+    move(board, KEYS["B"], REST, 10)
+    board.ticks(20)
+    assert [on for on, _ in board.keys_sent] == [True, False], board.keys_sent
+
+
+def powered_by_leds(board, on=40, light=167):
+    """Os sensores dividem a energia com os LEDs. `light` é o deslocamento com o branco a 100%.
+
+    Medido no teclado: 33 unidades a 10%, 54 a 20% e 72 a 30%, com até 15% de diferença entre
+    as teclas. A curva 167 × x^0,7 passa pelas três.
+    """
+    state = {"on": 0.0}
+    write, read = board.write, board.read_sensors
+    rest = list(board.adc)
+    board.pressing = {}
+
+    def watch(uc, access, address, size, value, _):
+        if value == 1 << 13:
+            state["on"] = 1.0 if address == 0x40020418 else -1.0
+
+    board.uc.hook_add(UC_HOOK_MEM_WRITE, watch, None, 0x40020418, 0x4002042B)
+
+    def current():
+        data = bytes(board.uc.mem_read(SYM[LED_BUFFER], LED_SIZE))
+        bits = [data[i::8].count(0xF0) << 7 - i for i in range(8)]
+        return sum(bits) / (86 * 552)
+
+    def read_sensors():
+        drawn = current()
+        for key in KEYS.values():
+            share = 0.85 + 0.3 * (key * 37 % 90) / 90
+            shift = (state["on"] * on + drawn**0.7 * light) * share
+            board.adc[key] = round(rest[key] + shift + board.pressing.get(key, 0))
+        read()
+
+    board.read_sensors = read_sensors
+    return state
+
+
+def test_energia_dos_leds_nao_prende_teclas():
+    """O defeito da 1.07 no teclado real: depois de ligar, quase todas as teclas ficaram apertadas."""
+    board = boot(new_flash())
+    powered_by_leds(board)
+    ready(board)
+    sensitive(board)
+    usb(board)
+    board.ticks(2500, instructions=20_000)
+    usb(board, mounted=False)
+    pressed = lambda: [n for n, key in KEYS.items() if key_state(board, key)[4]]
+    assert not pressed() and not board.keys_sent, (len(pressed()), board.keys_sent[:4])
+
+
+def lit_board():
+    board = boot(new_flash())
+    powered_by_leds(board)
+    ready(board)
+    sensitive(board)
+    usb(board)
+    board.ticks(2500, instructions=20_000)
+    return board
+
+
+def tap(board, key, ms=10):
+    """Um toque por cima do que a luz faz com a leitura."""
+    for part in range(1, ms + 1):
+        board.pressing[key] = SPAN * part // ms
+        board.tick()
+    board.ticks(25)
+    for part in range(1, ms + 1):
+        board.pressing[key] = SPAN - SPAN * part // ms
+        board.tick()
+    board.ticks(40)
+
+
+def test_acender_forte_nao_prende_teclas():
+    """Acender e apagar no máximo, várias vezes, com a energia dos sensores sentindo tudo."""
+    board = lit_board()
+    for brightness in (100, 0, 55, 100):
+        assert board.command(74, 255, 255, 255, brightness, 0)[0] == 74
+        board.ticks(1500, instructions=20_000)
+        assert not board.keys_sent, (brightness, board.keys_sent[:4])
+    depths = [key_state(board, key)[3] for key in KEYS.values()]
+    assert max(depths) == 0, sorted(depths)[-4:]
+    for name in ("B", "M", "N"):
+        board.keys_sent.clear()
+        tap(board, KEYS[name])
+        assert [on for on, _ in board.keys_sent] == [True, False], (name, board.keys_sent)
+
+
+def test_tecla_segurada_enquanto_a_luz_muda():
+    """A tecla no fundo continua apertada, e solta na hora certa."""
+    board = lit_board()
+    b = KEYS["B"]
+    board.pressing[b] = SPAN
+    board.ticks(30)
+    for brightness in (100, 0, 100):
+        board.command(74, 255, 255, 255, brightness, 0)
+        board.ticks(1200, instructions=20_000)
+        assert [on for on, _ in board.keys_sent] == [True], (brightness, board.keys_sent)
+        assert key_state(board, b)[3] > 3500, key_state(board, b)
+    board.pressing[b] = 0
+    # Sem quem busque os relatórios, cada volta do laço espera 10 ms.
+    board.ticks(300)
+    assert [on for on, _ in board.keys_sent] == [True, False], board.keys_sent
+
+
+def test_queda_de_energia_sem_aviso():
+    """Todas as teclas sobem de uma vez, sem a luz ter mudado: nada fica preso."""
+    board = ready(boot(new_flash()))
+    sensitive(board)
+    board.ticks(2600, instructions=20_000)
+    for shift in (90, 200, 0, 150):
+        board.adc = [REST + shift if key in KEYS.values() else 4095 for key in range(90)]
+        board.ticks(700, instructions=30_000)
+        stuck = [n for n, key in KEYS.items() if key_state(board, key)[4]]
+        assert not stuck, (shift, len(stuck))
+
+
+def test_computador_dormindo_apaga_os_leds():
+    board = ready(boot(new_flash()))
+    usb(board)
+    host_leds(board, 2)
+    board.command(74, 0, 0, 255, 100, 0)
+    lit = [(0, 0, 127)] * 83 + [WHITE, BLACK, BLACK]
+    assert settles(board, lit)
+    off_at = []
+    state = {"on": True}
+    write = board.write
+
+    def watch(uc, offset, size, value, user):
+        if offset == 0x20428 and value == 1 << 13:
+            state["on"] = False
+            off_at.append(leds(board))
+        if offset == 0x20418 and value == 1 << 13:
+            state["on"] = True
+        write(uc, offset, size, value, user)
+
+    # Só nestes endereços: observar toda a memória desarruma o próprio simulador.
+    board.uc.hook_add(UC_HOOK_MEM_WRITE, lambda u, t, a, s, v, x: watch(u, a - 0x40000000, s, v, x), None,
+                      0x40020418, 0x4002042B)
+    usb(board, suspended=True)
+    board.ticks(900)
+    assert not state["on"] and off_at == [[BLACK] * 86], "apaga antes de cortar a energia"
+    usb(board)
+    assert settles(board, lit) and state["on"]
+
+
 def transfer(board, image):
     blocks = [image[i : i + 64].ljust(64, b"\xff") for i in range(0, len(image), 64)]
     total = sum(map(sum, blocks)) & 0xFFFFFF
@@ -848,7 +1240,15 @@ def test_vem_da_1_05():
     comes_from("1.05")
 
 
-def comes_from(version):
+def test_vem_da_1_06():
+    comes_from("1.06")
+
+
+def test_vem_da_1_08():
+    comes_from("1.08", light=(10, 20, 30, 40))
+
+
+def comes_from(version, light=(255, 255, 255, 0)):
     """Ajustes, calibração e perfis gravados por outra versão continuam nesta.
 
     `memoria-*.z` é a flash a partir de 0x08027000, escrita por aquela versão
@@ -857,7 +1257,7 @@ def comes_from(version):
     flash = new_flash()
     flash[CONFIRM - FLASH :] = zlib.decompress((Path(__file__).parent / f"memoria-{version}.z").read_bytes())
     board = ready(boot(flash))
-    assert board.command(0)[1:3] == b"\x06\x01"
+    assert board.command(0)[1:3] == b"\x09\x01"
     changed = struct.pack("<5H4B", 1230, 100, 200, 300, 250, 1, 1, 3, 0)
     for profile in range(4):
         for key in ("K", "Z"):
@@ -865,6 +1265,12 @@ def comes_from(version):
     m = key_state(board, KEYS["M"])
     assert 610 <= m[2] - m[1] <= 627, "a calibração guiada continua"
     assert bottom_out(board, "K", SPAN) == 3450
+    # A luz de antes continua, ou começa apagada. Os atalhos novos entram em todos os perfis.
+    assert board.command(73)[1:5] == bytes(light)
+    for profile in range(4):
+        assert board.command(128, profile, 1, KEYS["Win"])[1] == 0xD5, profile
+        assert board.command(128, profile, 1, KEYS["L"])[1] == 0xD6, profile
+    assert not board.errors, board.errors
 
 
 def test_cabe_no_espaco():

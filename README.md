@@ -81,8 +81,9 @@ Switch them on the keyboard with a shortcut. Export and import them as files, an
 | Continuous Rapid Trigger | ❌ | ✅ |
 | A different switch per key, with spacers | ❌ | ✅ |
 | Direct Trigger | ❌ | Experimental |
-| Lighting (RGB) | Works, but TEC cannot configure it | ❌ |
-| Windows key lock, WASD/arrows swap, mouse wheel | ✅ | ❌ |
+| Lighting (RGB) | Works, but TEC cannot configure it | One color and brightness, no effects. Fn + L turns it on and off |
+| Windows key lock | ✅ | ✅ |
+| WASD/arrows swap, mouse wheel | ✅ | ❌ |
 
 ## Direct Trigger
 

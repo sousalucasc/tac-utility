@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use model::{Binding, KeySettings, Layer, Map, Settings, Um, GENERIC_SWITCH, KEYS};
+use model::{Binding, KeySettings, Layer, Light, Map, Settings, Um, GENERIC_SWITCH, KEYS};
 use proto_akko::{
     Bank, Field, Identity, KeyWrite, KeyboardEvent, MapWrite, Options, ProfileIndex, Reply, Request, Table,
 };
@@ -44,6 +44,11 @@ impl<L: Link> Keyboard for L {
             }
         }
         Ok(())
+    }
+
+    /// Dá para mudar, mas o app ainda não faz isso com este firmware.
+    fn set_light(&mut self, _: Light, _: bool) -> Result<Option<Light>, LinkError> {
+        Ok(None)
     }
 
     fn select_profile(&mut self, profile: ProfileIndex) -> Result<(), LinkError> {
@@ -138,6 +143,7 @@ fn read_akko(link: &mut impl Link) -> Result<Option<Snapshot>, LinkError> {
         profile,
         polling_hz,
         settings: Settings { keys, main, fn_layer },
+        light: None,
         firmware: Firmware::Akko(Akko {
             options,
             modes: std::array::from_fn(|i| mode[KEYS[i].slot as usize]),

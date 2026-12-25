@@ -107,7 +107,8 @@ impl Studio {
                     14.,
                 ))
                 .child(
-                    text(tr("Não tem luzes, trava da tecla Windows, troca WASD nem roda do mouse."), 14.).mt(px(12.)),
+                    text(tr("A luz é de uma cor só, sem efeitos. Não tem troca WASD nem roda do mouse."), 14.)
+                        .mt(px(12.)),
                 )
                 .child(div().flex_1())
                 .when(self.is_waiting_firmware(), |el| {

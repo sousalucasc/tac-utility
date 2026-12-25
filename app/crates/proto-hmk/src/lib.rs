@@ -4,7 +4,7 @@ mod keycode;
 
 pub use keycode::{binding, keycode};
 
-use model::{KeySettings, Layer, Um, KEYS, SPACER_STEP, SWITCHES};
+use model::{KeySettings, Layer, Light, Um, KEYS, SPACER_STEP, SWITCHES};
 
 pub const VID: u16 = 0xAB50;
 pub const PID: u16 = 0xAB75;
@@ -25,6 +25,10 @@ pub const TELLS_PART: u16 = 0x0103;
 pub const ALL_SWITCHES: u16 = 0x0104;
 /// Primeira versão com o Direct Trigger.
 pub const DIRECT_TRIGGER: u16 = 0x0106;
+/// Primeira versão com a luz e a trava da tecla Windows.
+pub const LIGHT: u16 = 0x0108;
+/// Primeira versão com o atalho que liga e desliga a luz.
+pub const LIGHT_TOGGLE: u16 = 0x0109;
 /// Switches que as versões anteriores conhecem.
 pub const OLD_SWITCHES: u8 = 8;
 
@@ -78,6 +82,12 @@ pub enum Request {
     Sensors {
         from: u8,
     },
+    Light,
+    /// Sem `save`, a cor vale até desligar o teclado.
+    SetLight {
+        light: Light,
+        save: bool,
+    },
     /// Reinicia no modo de atualização do bootloader original. Não responde.
     UpdateMode,
 
@@ -107,6 +117,8 @@ impl Request {
             Request::CancelCalibration => 69,
             Request::Depths { .. } => 70,
             Request::SelectProfile(_) => 71,
+            Request::Light => 73,
+            Request::SetLight { .. } => 74,
             Request::Keymap { .. } => 128,
             Request::SetKeymap { .. } => 129,
             Request::Actuation { .. } => 130,
@@ -118,6 +130,10 @@ impl Request {
         let mut bytes = vec![0, self.id()];
         match self {
             Request::SelectProfile(p) => bytes.push(*p),
+            Request::SetLight { light, save } => {
+                bytes.extend(light.color);
+                bytes.extend([light.brightness, *save as u8]);
+            }
             Request::Keymap { profile, layer, from } => bytes.extend([*profile, *layer as u8, *from]),
             Request::SetKeymap { profile, layer, from, keycodes } => {
                 bytes.extend([*profile, *layer as u8, *from, keycodes.len() as u8]);
@@ -229,6 +245,10 @@ pub fn polling_hz(r: &Reply) -> u16 {
     } else {
         1000
     }
+}
+
+pub fn light(r: &Reply) -> Light {
+    Light { color: [r[1], r[2], r[3]], brightness: r[4] }
 }
 
 /// Teclas de uma resposta de `Actuation`. `None` se algum valor não existir.

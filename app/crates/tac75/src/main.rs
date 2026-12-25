@@ -5,6 +5,7 @@ mod firmware;
 mod icons;
 mod keyboard;
 mod lang;
+mod light;
 mod motion;
 mod profiles;
 mod remap;

@@ -211,6 +211,7 @@ static void command_process(void) {
   case COMMAND_FACTORY_RESET: {
     advanced_key_clear();
     success = eeconfig_reset();
+    light_set(&eeconfig->light.value, false);
     layout_load_advanced_keys();
     break;
   }
@@ -359,6 +360,14 @@ static void command_process(void) {
     for (uint32_t i = 0;
          i < M_ARRAY_SIZE(out->raw_readings) && i + p->offset < NUM_KEYS; i++)
       out->raw_readings[i] = matrix_raw_reading((uint8_t)(i + p->offset));
+    break;
+  }
+  case COMMAND_GET_LIGHT: {
+    out->light = light_get();
+    break;
+  }
+  case COMMAND_SET_LIGHT: {
+    success = light_set(&in->light.light, in->light.save);
     break;
   }
     //--------------------------------------------------------------------+

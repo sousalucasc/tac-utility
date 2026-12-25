@@ -164,6 +164,16 @@ static uint32_t rest_resettle_tick;
 static bool rest_resettling;
 // Alguma tecla está fora do repouso
 static bool any_moving;
+// A energia dos sensores está mudando: a luz acende, apaga ou troca de cor.
+static bool supply_changing;
+static uint32_t supply_tick;
+
+void matrix_supply_change(void) {
+  supply_changing = true;
+  supply_tick = timer_read();
+}
+
+bool matrix_any_moving(void) { return any_moving; }
 static uint16_t near_tick[NUM_KEYS];
 static struct {
   uint16_t reference;
@@ -192,7 +202,9 @@ static void matrix_track_rest(int32_t common) {
   }
   if (rest_resettling)
     rest_resettling = timer_elapsed(rest_resettle_tick) < REST_RESETTLE;
-  const bool fast = rest_starting || rest_resettling;
+  if (supply_changing)
+    supply_changing = timer_elapsed(supply_tick) < REST_RESETTLE;
+  const bool fast = rest_starting || rest_resettling || supply_changing;
   const uint16_t quiet = fast ? REST_START_QUIET : REST_QUIET;
   const uint16_t step = fast ? REST_START_STEP : REST_STEP;
 
@@ -200,7 +212,11 @@ static void matrix_track_rest(int32_t common) {
   // o repouso. A leitura corrigida não muda com isso.
   static uint16_t shared;
   int32_t shift = 0;
-  if (common == 0) {
+  if (supply_changing) {
+    // A mudança é da energia, e não dos dedos: vai inteira para o repouso.
+    shared = 0;
+    shift = common;
+  } else if (common == 0) {
     shared = 0;
   } else if (++shared >= step) {
     shared = 0;
@@ -367,6 +383,35 @@ bool matrix_actuation_valid(const actuation_t *actuation) {
 // Teclas soltas necessárias para confiar na média, e maior correção
 #define COMMON_MIN_KEYS 20
 #define COMMON_MAX 60
+// Maior deslocamento de todas as teclas juntas. Medido no teclado: com a luz
+// branca, todas sobem 33 unidades a 10% do brilho, 54 a 20% e 72 a 30%, o que
+// dá umas 170 a 100%.
+#define SUPPLY_MAX 500
+
+/**
+ * @brief Get the median distance of all the keys from their rest value
+ *
+ * Os dedos nunca movem metade das teclas, então a mediana é só da energia.
+ *
+ * @return Median distance
+ */
+static int32_t matrix_median_offset(void) {
+  int32_t low = -SUPPLY_MAX, high = SUPPLY_MAX;
+  while (low < high) {
+    const int32_t middle = low + (high - low) / 2;
+    int32_t balance = 0;
+    for (uint32_t i = 0; i < NUM_KEYS; i++) {
+      const key_state_t *key = &key_matrix[i];
+      if (key->adc_filtered < EMPTY_READING)
+        balance += (int32_t)key->adc_filtered - key->adc_rest_value <= middle ? 1 : -1;
+    }
+    if (balance >= 0)
+      high = middle;
+    else
+      low = middle + 1;
+  }
+  return low;
+}
 
 // Quanto todas as teclas soltas subiram ou desceram juntas. É ruído da
 // alimentação dos sensores: medido no teclado, 20 unidades em todas ao mesmo
@@ -375,11 +420,17 @@ static int32_t matrix_common_noise(void) {
   any_moving = false;
   int32_t sum = 0;
   int32_t count = 0;
+  int32_t moving = 0;
+  int32_t still = 0;
   for (uint32_t i = 0; i < NUM_KEYS; i++) {
     const key_state_t *key = &key_matrix[i];
     if (key->adc_filtered >= EMPTY_READING)
       continue;
     const int32_t offset = (int32_t)key->adc_filtered - key->adc_rest_value;
+    if (key->moving)
+      moving++;
+    else
+      still++;
     if (key->moving)
       any_moving = true;
     else if (offset >= -2 * COMMON_MAX && offset <= 2 * COMMON_MAX) {
@@ -387,6 +438,12 @@ static int32_t matrix_common_noise(void) {
       count++;
     }
   }
+  // Mais da metade das teclas saindo do lugar juntas é a energia, mesmo que
+  // ninguém tenha avisado.
+  if (moving > still)
+    matrix_supply_change();
+  if (supply_changing)
+    return matrix_median_offset();
   if (count < COMMON_MIN_KEYS)
     return 0;
   return M_MAX(-COMMON_MAX, M_MIN(sum / count, COMMON_MAX));
@@ -503,8 +560,8 @@ void matrix_scan(void) {
       key->depth = shown;
     key->distance = (uint8_t)((uint32_t)shown * 255 / travel);
     key->is_pressed = key_is_down(&key->trigger) && !calibrating &&
-                      (!(rest_starting || rest_resettling) ||
-                       key->adc_filtered > key->adc_rest_value + REST_START_PRESS);
+                      (!(rest_starting || rest_resettling || supply_changing) ||
+                       reading > key->adc_rest_value + REST_START_PRESS);
   }
   if (calibrating) {
     matrix_calibration_task();

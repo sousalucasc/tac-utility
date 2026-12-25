@@ -54,6 +54,51 @@ static bool eeconfig_is_latest_version(void) {
          eeconfig->version == EECONFIG_VERSION;
 }
 
+static bool eeconfig_reset_light(void) {
+  const light_t light = DEFAULT_LIGHT;
+  const uint8_t mark = EECONFIG_LIGHT_MARK;
+  return EECONFIG_WRITE(light.value, &light) &&
+         EECONFIG_WRITE(light.mark, &mark);
+}
+
+/**
+ * @brief Give a function to Fn + a key, in the profiles where it has none
+ *
+ * @param key_code What the key does in the main layer
+ * @param fn_code What Fn + the key will do
+ *
+ * @return None
+ */
+static void eeconfig_add_shortcut(uint8_t key_code, uint8_t fn_code) {
+  for (uint32_t i = 0; i < NUM_PROFILES; i++) {
+    for (uint32_t key = 0; key < NUM_KEYS; key++) {
+      if (eeconfig->profiles[i].keymap[0][key] == key_code &&
+          eeconfig->profiles[i].keymap[1][key] == KC_TRANSPARENT)
+        EECONFIG_WRITE(profiles[i].keymap[1][key], &fn_code);
+    }
+  }
+}
+
+/**
+ * @brief Add what versions 1.08 and 1.09 brought to the settings of an older one
+ *
+ * A marca de cada versão é gravada por último: uma queda de energia no meio só
+ * repete o trabalho.
+ */
+static void eeconfig_add_light(void) {
+  if (eeconfig->light.mark != EECONFIG_LIGHT_MARK ||
+      eeconfig->light.value.brightness > 100) {
+    eeconfig_add_shortcut(KC_LEFT_GUI, SP_WIN_LOCK);
+    eeconfig_reset_light();
+  }
+  if (eeconfig->light.restore > 100) {
+    const uint8_t brightness = eeconfig->light.value.brightness;
+    const uint8_t restore = brightness ? brightness : DEFAULT_BRIGHTNESS;
+    eeconfig_add_shortcut(KC_L, SP_LIGHT_TOGGLE);
+    EECONFIG_WRITE(light.restore, &restore);
+  }
+}
+
 void eeconfig_init(void) {
   // Update default profile with its default values
   for (uint32_t i = 0; i < NUM_KEYS; i++)
@@ -63,6 +108,8 @@ void eeconfig_init(void) {
   // Nenhuma versão antiga deste formato existe em teclados TAC75.
   if (!eeconfig_is_latest_version())
     eeconfig_reset();
+  else
+    eeconfig_add_light();
 }
 
 // Helper macro for writing rvalue
@@ -130,6 +177,8 @@ bool eeconfig_reset(void) {
   EECONFIG_WRITE_LOCAL(last_non_default_profile, M_MIN(1, NUM_PROFILES - 1));
   for (uint32_t i = 0; i < NUM_PROFILES; i++)
     status &= eeconfig_write_default_profile(i);
+  status &= eeconfig_reset_light();
+  EECONFIG_WRITE_LOCAL(light.restore, DEFAULT_BRIGHTNESS);
   EECONFIG_WRITE_LOCAL(magic_end, EECONFIG_MAGIC_END);
 
   return status;
