@@ -61,7 +61,23 @@ Switch them on the keyboard with a shortcut. Export and import them as files, an
 
 </td>
 </tr>
+<tr>
+<td valign="top">
+
+### Lighting
+One color for every key, with brightness. The keyboard follows as you drag, and <kbd>Fn</kbd>+<kbd>L</kbd> turns it on and off. *Custom firmware.*
+
+</td>
+<td valign="top">
+
+### Windows key lock
+<kbd>Fn</kbd>+<kbd>Win</kbd> locks the Windows key while you play. The white LEDs show Caps Lock, Scroll Lock and the lock. *Custom firmware.*
+
+</td>
+</tr>
 </table>
+
+<p align="center"><img src="imagens/rgb.png" width="820" alt="RGB settings screen, with every key lit in purple"></p>
 
 | Switch selector | Remap |
 |:---:|:---:|

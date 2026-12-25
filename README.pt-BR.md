@@ -61,7 +61,23 @@ Troque direto no teclado, por atalho. Exporte e importe em arquivo, e remapeie a
 
 </td>
 </tr>
+<tr>
+<td valign="top">
+
+### Luz
+Uma cor para todas as teclas, com brilho. O teclado acompanha enquanto você arrasta, e <kbd>Fn</kbd>+<kbd>L</kbd> liga e desliga. *Firmware próprio.*
+
+</td>
+<td valign="top">
+
+### Trava do Windows
+<kbd>Fn</kbd>+<kbd>Win</kbd> trava a tecla Windows enquanto você joga. Os LEDs brancos mostram o Caps Lock, o Scroll Lock e a trava. *Firmware próprio.*
+
+</td>
+</tr>
 </table>
+
+<p align="center"><img src="imagens/pt/rgb.png" width="820" alt="Tela Definições de RGB, com todas as teclas em roxo"></p>
 
 | Seletor de switches | Remapear |
 |:---:|:---:|
