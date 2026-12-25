@@ -50,11 +50,14 @@ pub fn card_title(title: &'static str, help: Option<&'static str>, action: Optio
 pub enum Tone {
     Primary,
     Secondary,
+    /// Para o que não tem volta.
+    Danger,
 }
 
-pub fn button(id: impl Into<ElementId>, caption: &'static str, tone: Tone, enabled: bool) -> Stateful<Div> {
-    lang::check(caption);
-    let (height, size) = if tone == Tone::Primary { (40., 16.) } else { (32., 14.) };
+pub fn button(id: impl Into<ElementId>, caption: impl Into<SharedString>, tone: Tone, enabled: bool) -> Stateful<Div> {
+    let caption = caption.into();
+    lang::check(&caption);
+    let (height, size) = if tone == Tone::Secondary { (32., 14.) } else { (40., 16.) };
     let id = id.into();
     div()
         .debug_selector(|| id.to_string())
@@ -77,6 +80,12 @@ pub fn button(id: impl Into<ElementId>, caption: &'static str, tone: Tone, enabl
                 .cursor_pointer()
                 .active(|s| s.opacity(0.75))
                 .hover(|s| s.bg(t::accent().opacity(0.88))),
+            (true, Tone::Danger) => el
+                .bg(t::danger())
+                .text_color(gpui::white())
+                .cursor_pointer()
+                .active(|s| s.opacity(0.75))
+                .hover(|s| s.bg(t::danger().opacity(0.88))),
             (true, Tone::Secondary) => el
                 .bg(t::overlay())
                 .text_color(t::text_strong())

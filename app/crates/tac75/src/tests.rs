@@ -3,7 +3,7 @@
 use std::{sync::mpsc::Receiver, time::Duration};
 
 use device::{
-    update::{Target, UpdateError},
+    update::{Image, Target, UpdateError},
     Command, Event, LinkError, Problem, Snapshot, Stage, WriteError, Writer,
 };
 use gpui::{point, px, size, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
@@ -738,22 +738,49 @@ fn firmware_proprio_so_oferece_o_que_faz(cx: &mut TestAppContext) {
     }
 }
 
+/// Deixa o aviso de gravação contar.
+fn read_warning(cx: &mut VisualTestContext, seconds: u64) {
+    for _ in 0..seconds * 4 {
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
+    }
+}
+
 #[gpui::test]
 fn instalar_pede_confirmacao_e_trava_o_resto(cx: &mut TestAppContext) {
     let (studio, commands, cx) = connected(cx);
     cx.simulate_resize(size(px(1440.), px(1200.)));
     go(&studio, cx, Page::Firmware);
-    let button = cx.debug_bounds("instalar").expect("botão").center();
-    click(cx, button);
-    assert!(commands.try_recv().is_err(), "o primeiro clique só mostra o que vai acontecer");
-    let cancel = cx.debug_bounds("desistir").expect("cancelar").center();
-    click(cx, cancel);
-    let button = cx.debug_bounds("instalar").expect("botão").center();
-    click(cx, button);
+    let press = |cx: &mut VisualTestContext, what: &'static str| {
+        let at = cx.debug_bounds(what).unwrap_or_else(|| panic!("{what} na tela")).center();
+        click(cx, at);
+        cx.run_until_parked();
+    };
+    press(cx, "instalar");
+    assert!(matches!(commands.try_recv(), Ok(Command::Check)), "o primeiro clique só confere o teclado");
+    read_warning(cx, 6);
+    press(cx, "confirmar");
+    assert!(commands.try_recv().is_err(), "sem a resposta da conferência, não grava");
+    studio.update(cx, |s, _| s.on_event(Event::Checked(Err(UpdateError::OtherBoard))));
+    press(cx, "confirmar");
+    assert!(commands.try_recv().is_err(), "outra placa, não grava");
+
+    // Desistir e voltar recomeça a contagem, sem somar com a anterior.
+    press(cx, "desistir");
+    press(cx, "instalar");
+    read_warning(cx, 2);
+    press(cx, "desistir");
+    press(cx, "instalar");
+    commands.try_iter().for_each(drop);
+    studio.update(cx, |s, _| s.on_event(Event::Checked(Ok(0x0503))));
+    read_warning(cx, 4);
+    press(cx, "confirmar");
+    assert!(commands.try_recv().is_err(), "antes dos 5 segundos, não grava");
+    read_warning(cx, 1);
     let confirm = cx.debug_bounds("confirmar").expect("confirmar").center();
     click(cx, confirm);
     click(cx, confirm);
-    assert!(matches!(commands.try_recv(), Ok(Command::Install(_))));
+    assert!(matches!(commands.try_recv(), Ok(Command::Install { sure: false, .. })));
     assert!(commands.try_recv().is_err(), "um pedido só");
     studio.update(cx, |s, _| {
         s.selected[0] = true;
@@ -765,9 +792,60 @@ fn instalar_pede_confirmacao_e_trava_o_resto(cx: &mut TestAppContext) {
         s.on_event(Event::Updated(Target::Own, Err(UpdateError::Transfer)));
         s.on_event(Event::Disconnected(Problem::Link(LinkError::Updating)));
         assert!(s.is_waiting_firmware() && s.can_install(), "dá para tentar de novo");
+    });
+    // Parado em atualização, o aviso manda conferir o modelo, e o clique confirma.
+    go(&studio, cx, Page::Firmware);
+    press(cx, "de-novo");
+    press(cx, "instalar");
+    read_warning(cx, 5);
+    press(cx, "confirmar");
+    assert!(matches!(commands.try_recv(), Ok(Command::Install { sure: true, .. })));
+    studio.update(cx, |s, _| {
         s.on_event(Event::Updated(Target::Own, Ok(())));
         s.on_event(Event::Connected(own()));
         assert!(s.is_own() && s.can_edit());
+    });
+}
+
+#[gpui::test]
+fn volta_para_a_akko_por_um_botao(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected(cx);
+    cx.simulate_resize(size(px(1440.), px(1200.)));
+    go(&studio, cx, Page::Firmware);
+    let press = |cx: &mut VisualTestContext, what: &'static str| {
+        let at = cx.debug_bounds(what).unwrap_or_else(|| panic!("{what} na tela")).center();
+        click(cx, at);
+        cx.run_until_parked();
+    };
+    press(cx, "voltar-akko");
+    assert!(commands.try_recv().is_err(), "já está na Akko");
+    studio.update(cx, |s, _| s.on_event(Event::Connected(own())));
+    go(&studio, cx, Page::Firmware);
+    press(cx, "voltar-akko");
+    assert!(matches!(commands.try_recv(), Ok(Command::Official)));
+    press(cx, "desistir");
+    // Chegou depois de desistir: não abre o aviso. Aqui, uma imagem qualquer serve.
+    studio.update(cx, |s, _| {
+        s.on_event(Event::Official(Some(Image::own())));
+        assert!(matches!(s.update, crate::firmware::Update::Idle));
+    });
+    go(&studio, cx, Page::Firmware);
+    press(cx, "voltar-akko");
+    commands.try_iter().for_each(drop);
+    read_warning(cx, 8);
+    studio.update(cx, |s, _| s.on_event(Event::Official(Some(Image::own()))));
+    go(&studio, cx, Page::Firmware);
+    read_warning(cx, 4);
+    press(cx, "confirmar");
+    assert!(commands.try_recv().is_err(), "a espera da internet não conta como leitura");
+    read_warning(cx, 1);
+    press(cx, "confirmar");
+    assert!(matches!(commands.try_recv(), Ok(Command::Install { .. })));
+    studio.update(cx, |s, _| {
+        s.on_event(Event::Updated(Target::Official, Ok(())));
+        s.ask_official();
+        s.on_event(Event::Official(None));
+        assert!(matches!(s.update, crate::firmware::Update::Failed(UpdateError::NoRescue)));
     });
 }
 
@@ -906,7 +984,7 @@ fn continuo_liga_direto_nas_configuracoes_rapidas(cx: &mut TestAppContext) {
 /// `lang::check` acusa qualquer texto em português que chegue a estas telas.
 #[gpui::test]
 fn todas_as_telas_tem_ingles(cx: &mut TestAppContext) {
-    use device::update::{Image, Step};
+    use device::update::Step;
     const PAGES: [Page; 13] = [
         Page::Quick,
         Page::Profiles,
@@ -967,11 +1045,18 @@ fn todas_as_telas_tem_ingles(cx: &mut TestAppContext) {
     for image in [true, false] {
         studio.update(cx, |s, _| {
             s.on_event(Event::Connected(if image { own() } else { snapshot() }));
-            s.update = crate::firmware::Update::Confirm(Image::own());
         });
+        for checked in [None, Some(Ok(0x0503)), Some(Err(UpdateError::OtherVersion(0x0504)))] {
+            studio.update(cx, |s, _| {
+                s.update = crate::firmware::Update::confirm(Image::own());
+                s.checked = checked;
+            });
+            go(&studio, cx, Page::Firmware);
+        }
+        studio.update(cx, |s, _| s.update = crate::firmware::Update::Fetching);
         go(&studio, cx, Page::Firmware);
     }
-    for step in [Step::Saving, Step::Entering, Step::Sending, Step::Restarting] {
+    for step in [Step::Rescue, Step::Saving, Step::Entering, Step::Sending, Step::Restarting] {
         studio.update(cx, |s, _| s.on_event(Event::Updating(step, 0.5)));
         go(&studio, cx, Page::Firmware);
     }
@@ -980,6 +1065,9 @@ fn todas_as_telas_tem_ingles(cx: &mut TestAppContext) {
         UpdateError::NotAlone,
         UpdateError::Backup,
         UpdateError::OtherBoard,
+        UpdateError::OtherVersion(0x0504),
+        UpdateError::Unverified,
+        UpdateError::NoRescue,
         UpdateError::NotEntered,
         UpdateError::Transfer,
         UpdateError::NotBack,
@@ -990,7 +1078,15 @@ fn todas_as_telas_tem_ingles(cx: &mut TestAppContext) {
         studio.update(cx, |s, _| s.on_event(Event::Updated(target, end)));
         go(&studio, cx, Page::Firmware);
     }
-    let links = [LinkError::NotFound, LinkError::InUse, LinkError::Updating, LinkError::Lost].map(Problem::Link);
+    let links = [
+        LinkError::NotFound,
+        LinkError::InUse,
+        LinkError::Updating,
+        LinkError::Lost,
+        LinkError::OtherController,
+        LinkError::OtherModel,
+    ]
+    .map(Problem::Link);
     for problem in links.into_iter().chain([Problem::Unstable]) {
         lang::check(crate::studio::explain(problem));
         studio.update(cx, |s, _| s.on_event(Event::Disconnected(problem)));

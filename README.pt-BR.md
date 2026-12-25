@@ -170,8 +170,8 @@ Já usa o firmware próprio? A atualização mantém ajustes, perfis e calibraç
 |---|---|
 | **O firmware da Akko é apagado** | Isso acontece antes de o novo ser enviado, e não dá para copiar o original antes |
 | **Não há como voltar para a 5.03** | A Akko não a publica. A única volta é para a 5.02 oficial |
-| **A volta para a 5.02 nunca foi testada em um teclado de verdade** | Só em um simulado. Você também precisa conseguir o arquivo da 5.02: ele é da Akko e não está aqui |
-| **Foi testado em um único teclado** | Um TAC75 HE que estava na 5.03. Outra revisão da placa pode ter os sensores em outro lugar |
+| **A volta para a 5.02 nunca foi testada em um teclado de verdade** | Só em um simulado, com o bootloader original rodando. O TEC baixa a 5.02 do servidor da Akko e a guarda no PC antes de apagar qualquer coisa |
+| **Foi testado em um único teclado** | Um TAC75 HE que estava na 5.03. O TEC recusa placa ou versão da Akko que não reconhece, mas não enxerga tudo |
 | **Pode exigir abrir o teclado** | Uma trava devolve o teclado ao modo de atualização se o firmware falhar, mas ela não cobre um defeito que aconteça antes dela. Aí, só com um gravador SWD |
 | **Os quatro perfis são apagados** | O app copia e traz de volta **só o ativo** |
 | **A garantia pode não cobrir** | É um firmware não oficial |
@@ -180,7 +180,10 @@ Já usa o firmware próprio? A atualização mantém ajustes, perfis e calibraç
 > [!WARNING]
 > **Não instale se** o teclado não for um **Akko TAC75 HE** com USB `3151:502D` e ID `2782`, mesmo que pareça igual; se este for o seu único teclado; ou se você não aceitar a chance de ficar sem ele.
 
-**O que o TEC faz para reduzir o risco:** confere os sensores antes de apagar, copia o perfil ativo, envia o firmware em blocos que o próprio teclado confere e só o aprova se os sensores baterem. Isso diminui o risco, mas não o elimina.
+> [!IMPORTANT]
+> **O TAC75 HE é vendido com duas placas diferentes, iguais por fora.** O firmware próprio é só para a de USB `3151:502D`. O TEC distingue sozinho. Sem ligar o teclado, o número de série na etiqueta de baixo dá uma pista: a página de downloads da Akko, segundo relatos, usa esta placa para os números com os cinco últimos dígitos **até 32000**.
+
+**O que o TEC faz para reduzir o risco:** antes de apagar o firmware da Akko, confere o USB, o ID do modelo, a versão (5.02 ou 5.03) e a posição das 83 teclas, e recusa se algo for diferente. Também guarda a 5.02 da Akko no PC, copia o perfil ativo, envia o firmware em blocos que o próprio teclado confere e só o aprova se os sensores baterem. O botão de confirmar fica travado por cinco segundos, para dar tempo de ler o aviso. Isso diminui o risco, mas não o elimina.
 
 ### Se algo der errado
 

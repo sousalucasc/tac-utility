@@ -9,7 +9,7 @@ Cada mensagem tem uma letra e 64 bytes, e recebe 64 bytes de volta:
          F0 tecla lo hi   profundidade da tecla, em unidades do sensor
          F1               desliga e liga
          F2 lo hi         deixa o tempo passar, em ms
-         F3               pergunta o modo: 0 firmware, 1 atualização
+         F3               pergunta o modo: 0 firmware, 1 atualização, 2 firmware da Akko
          F4               como se o firmware da Akko pedisse atualização
          F5               2 s sem pacotes no meio da gravação
          F6 posição       lê como se não tivesse tecla
@@ -20,7 +20,7 @@ Quando o teclado reinicia, a resposta é toda EE: o USB caiu.
 
 import sys
 
-from emulador import Board, Reset, add_calibration
+from emulador import OFFICIAL, Board, Reset, add_calibration
 from testar import FLASH, MAILBOX, SYM, boot, new_flash, ready, real_sensors
 
 GONE = b"\xee" * 64
@@ -34,12 +34,18 @@ class Virtual:
         self.power_on()
 
     def power_on(self):
+        self.akko = False
         while True:
             try:
                 self.updating = Board(self.flash, SYM).bootloader() == "atualizar"
                 if self.updating:
                     self.board = Board(self.flash, SYM)
                     self.board.update_mode()
+                elif self.flash[0x5000:0x8000] == OFFICIAL.read_bytes()[0x5000:0x8000]:
+                    # O teclado simulado só roda o nosso firmware. Da Akko, basta
+                    # saber que o bootloader a aceitou.
+                    self.akko = True
+                    self.board = Board(self.flash, SYM)
                 else:
                     self.board = boot(self.flash, fast=True)
                     self.board.adc = list(self.rest)
@@ -57,7 +63,7 @@ class Virtual:
         elif m[0] == 0xF2:
             self.board.ticks(m[1] + m[2] * 256)
         elif m[0] == 0xF3:
-            return bytes([self.updating]).ljust(64, b"\0")
+            return bytes([2 if self.akko else self.updating]).ljust(64, b"\0")
         elif m[0] == 0xF4:
             self.board.off()
             self.flash[MAILBOX - FLASH : MAILBOX - FLASH + 4] = b"\xaa\x55\xaa\x55"
@@ -73,7 +79,7 @@ class Virtual:
     def handle(self, kind, m):
         if kind == b"C":
             return self.control(m)
-        if kind == b"X" and not self.updating:
+        if kind == b"X" and not self.updating and not self.akko:
             return self.board.command(*m)
         if kind == b"S" and self.updating:
             self.board.boot_send(m)

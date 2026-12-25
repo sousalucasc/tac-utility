@@ -30,13 +30,15 @@ Isso é forte, mas não é prova: a inscrição da placa não foi vista. Por iss
 
 Fica no app, em Ajustes, Firmware (`app/crates/device/src/update.rs`).
 
-1. Recusa se houver programa da Akko aberto, mais de um teclado ou placa diferente. Até aqui nada muda.
+1. Recusa se houver programa da Akko aberto ou mais de um teclado. Partindo da Akko, confere o ID 2782, a versão (5.02 ou 5.03), as marcas da calibração e as 126 posições dela: 83 com tecla e 43 vazias. Até aqui nada muda.
+1. Baixa a 5.02 do servidor da Akko, se ainda não estiver no PC, e confere o SHA-256. Sem ela, não continua.
+1. Se o teclado já estiver em atualização, só grava com a confirmação do usuário: o bootloader não diz o modelo, e dezenas de teclados da plataforma usam o mesmo `3151:502A`.
 2. Copia a memória de ajustes e a calibração para `Documentos/TEC/copias/memoria`.
 3. Pede atualização. **O firmware antigo é apagado aqui.**
 4. Envia blocos de 64 bytes, com até 3 tentativas. O bootloader relê cada bloco e confere a soma.
 5. Espera o teclado voltar, confere os sensores e aprova.
 
-Os passos 3 a 5 foram testados com o bootloader original rodando inteiro no teclado virtual, com falhas no meio. Depois, foram usados no teclado de verdade, várias vezes, sem falha de gravação. **Não testado no teclado:** a volta à 5.02.
+Os passos de gravação foram testados com o bootloader original rodando inteiro no teclado virtual, com falhas no meio. Depois, foram usados no teclado de verdade, várias vezes, sem falha de gravação. **Não testado no teclado:** a volta à 5.02. No virtual, o bootloader original a grava por cima da nossa, igual ao arquivo oficial, com a calibração intacta.
 
 ### Copiar a memória pelo USB
 

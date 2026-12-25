@@ -5,6 +5,9 @@
 //! falhar dali em diante, o teclado continua em atualização e dá para repetir.
 
 use std::{
+    fs,
+    io::Read,
+    ops::Range,
     path::Path,
     thread::sleep,
     time::{Duration, Instant},
@@ -23,6 +26,11 @@ const OFFICIAL_SHA256: &str = "2e188151b6025aac685855c6088959fa3d9c9058d9055bfb0
 /// Entre blocos. O bootloader grava 64 bytes na flash nesse meio-tempo.
 const BLOCK_DELAY: Duration = Duration::from_millis(10);
 const ATTEMPTS: usize = 3;
+/// Versões da Akko em que a memória foi conferida. Outra pode ser de uma placa
+/// diferente.
+const KNOWN_STOCK: [u16; 2] = [0x0502, 0x0503];
+/// A 5.02, guardada no PC antes de apagar o firmware original.
+const RESCUE: &str = "akko-5.02.bin";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -31,7 +39,7 @@ pub enum Target {
     Official,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Image {
     target: Target,
     blocks: Vec<[u8; BLOCK]>,
@@ -52,10 +60,9 @@ impl Image {
         Self::new(Target::Own, bytes).expect("a imagem que vem com o app é válida")
     }
 
-    /// O arquivo oficial da 5.02. Só aceita exatamente ele.
+    /// O arquivo oficial da 5.02, compactado ou não. Só aceita exatamente ele.
     pub fn official(file: &[u8]) -> Option<Self> {
-        let hash: String = Sha256::digest(file).iter().map(|b| format!("{b:02x}")).collect();
-        (hash == OFFICIAL_SHA256).then(|| Self::new(Target::Official, &file[OFFICIAL_START..]))?
+        Self::new(Target::Official, &unpack(file)?[OFFICIAL_START..])
     }
 
     fn new(target: Target, bytes: &[u8]) -> Option<Self> {
@@ -78,8 +85,42 @@ impl Image {
     }
 }
 
+/// A 5.02 inteira, a partir do arquivo ou do que o servidor da Akko manda.
+fn unpack(file: &[u8]) -> Option<Vec<u8>> {
+    let right = |bytes: &[u8]| {
+        let hash: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        hash == OFFICIAL_SHA256
+    };
+    if right(file) {
+        return Some(file.to_vec());
+    }
+    let mut bytes = Vec::new();
+    flate2::read::DeflateDecoder::new(file).take(1 << 20).read_to_end(&mut bytes).ok()?;
+    right(&bytes).then_some(bytes)
+}
+
+/// A 5.02 guardada no PC ou, na primeira vez, baixada do servidor da Akko.
+pub fn official(finder: &mut dyn Finder, copies: &Path) -> Option<Image> {
+    let kept = copies.join(RESCUE);
+    if let Some(image) = fs::read(&kept).ok().and_then(|file| Image::official(&file)) {
+        return Some(image);
+    }
+    keep_official(copies, &finder.official()?)
+}
+
+/// Guarda a 5.02 para quando não houver internet. `None` se não for ela, ou se
+/// não der para guardar.
+pub fn keep_official(copies: &Path, file: &[u8]) -> Option<Image> {
+    let (kept, bytes) = (copies.join(RESCUE), unpack(file)?);
+    fs::create_dir_all(copies).ok()?;
+    fs::write(&kept, &bytes).ok()?;
+    Image::official(&fs::read(&kept).ok()?)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
+    /// Guardando a 5.02 da Akko no PC, para poder voltar.
+    Rescue,
     /// Copiando ajustes e calibração para o PC.
     Saving,
     /// Reiniciando em modo de atualização.
@@ -100,6 +141,13 @@ pub enum UpdateError {
     Backup,
     /// Os sensores não estão onde este firmware espera. Nada foi mudado.
     OtherBoard,
+    /// Uma versão da Akko em que a memória não foi conferida. Nada foi mudado.
+    OtherVersion(u16),
+    /// Em atualização o teclado não diz o modelo, e ninguém confirmou qual é.
+    /// Nada foi mudado.
+    Unverified,
+    /// Sem a 5.02 no PC não há como voltar. Nada foi mudado.
+    NoRescue,
     /// O teclado não entrou em atualização.
     NotEntered,
     /// A gravação falhou. O teclado continua em atualização.
@@ -117,14 +165,22 @@ pub trait BootLink {
 
 /// Teclado com o firmware da Akko, só com o que a troca precisa.
 pub trait Stock {
-    /// Memória de ajustes, a partir de `STOCK_MEMORY`.
-    fn memory(&mut self) -> Result<Vec<u8>, LinkError>;
+    /// Versão do firmware. Só responde quem tem o ID do TAC75 HE.
+    fn version(&mut self) -> Result<u16, LinkError>;
+    /// Lê a flash, de `STOCK_MEMORY` até `FLASH_END`.
+    fn read(&mut self, range: Range<usize>) -> Result<Vec<u8>, LinkError>;
     /// Apaga ajustes e perfis, e reinicia em atualização.
     fn enter_update(&mut self) -> Result<(), LinkError>;
 }
 
 pub const STOCK_MEMORY: usize = 0x0802_8800;
+pub const FLASH_END: usize = 0x0804_0000;
+/// Calibração da Akko: o repouso e o fundo de cada posição, em duas páginas.
 const STOCK_REST: usize = 0x0803_2000;
+const STOCK_BOTTOM: usize = 0x0803_2800;
+const STOCK_PAGE: usize = 0x800;
+/// Posições nas tabelas da Akko, com e sem tecla.
+const STOCK_SLOTS: usize = 126;
 
 pub enum Found {
     Nothing,
@@ -139,12 +195,42 @@ pub trait Finder {
     fn find(&mut self) -> Result<Found, LinkError>;
     /// Há outro programa que pode mexer no teclado durante a troca.
     fn is_busy(&mut self) -> bool;
+    /// Baixa a 5.02 do servidor da Akko.
+    fn official(&mut self) -> Option<Vec<u8>>;
+}
+
+/// É o teclado exato deste firmware? Só lê. Vale antes de apagar a Akko.
+fn verify(keyboard: &mut dyn Stock) -> Result<u16, UpdateError> {
+    let lost = |_| UpdateError::NotAlone;
+    let version = keyboard.version().map_err(lost)?;
+    if !KNOWN_STOCK.contains(&version) {
+        return Err(UpdateError::OtherVersion(version));
+    }
+    let rest = keyboard.read(STOCK_REST..STOCK_REST + STOCK_PAGE).map_err(lost)?;
+    let bottom = keyboard.read(STOCK_BOTTOM..STOCK_BOTTOM + STOCK_PAGE).map_err(lost)?;
+    if stock_board_matches(&rest, &bottom) {
+        Ok(version)
+    } else {
+        Err(UpdateError::OtherBoard)
+    }
+}
+
+/// A conferência de antes de instalar, para mostrar na tela. Devolve a versão da
+/// Akko que está no teclado.
+pub fn check_stock(finder: &mut dyn Finder) -> Result<u16, UpdateError> {
+    match finder.find().map_err(|_| UpdateError::NotAlone)? {
+        Found::Stock(mut keyboard) => verify(keyboard.as_mut()),
+        Found::Updating(_) => Err(UpdateError::Unverified),
+        _ => Err(UpdateError::NotAlone),
+    }
 }
 
 pub fn install(
     finder: &mut dyn Finder,
     image: &Image,
     copies: &Path,
+    // O usuário confirmou que o teclado em atualização é o TAC75 HE.
+    sure: bool,
     mut progress: impl FnMut(Step, f32),
 ) -> Result<(), UpdateError> {
     if finder.is_busy() {
@@ -152,13 +238,15 @@ pub fn install(
     }
     match finder.find().map_err(|_| UpdateError::NotAlone)? {
         Found::Nothing | Found::Several => return Err(UpdateError::NotAlone),
+        // Dezenas de teclados de outras marcas aparecem iguais neste estado.
+        Found::Updating(_) if !sure => return Err(UpdateError::Unverified),
         Found::Updating(_) => {}
         Found::Stock(mut keyboard) => {
+            verify(keyboard.as_mut())?;
+            progress(Step::Rescue, 0.);
+            official(finder, copies).ok_or(UpdateError::NoRescue)?;
             progress(Step::Saving, 0.);
-            let memory = keyboard.memory().map_err(|_| UpdateError::Backup)?;
-            if !stock_board_matches(&memory) {
-                return Err(UpdateError::OtherBoard);
-            }
+            let memory = keyboard.read(STOCK_MEMORY..FLASH_END).map_err(|_| UpdateError::Backup)?;
             backup::save_memory(copies, &memory).map_err(|_| UpdateError::Backup)?;
             progress(Step::Entering, 0.);
             // O teclado reinicia antes de responder: o erro aqui não diz nada.
@@ -282,19 +370,29 @@ pub(crate) fn approve<X: Exchange + ?Sized>(keyboard: &mut X) -> Result<bool, Li
     Ok(request.accepted(&reply))
 }
 
-/// A mesma conferência, antes de apagar qualquer coisa: a tabela de repouso da
-/// Akko tem zero nas 7 posições sem tecla.
-pub fn stock_board_matches(memory: &[u8]) -> bool {
-    let at = STOCK_REST - STOCK_MEMORY;
-    let Some(table) = memory.get(at..at + 252) else { return false };
-    let rest: Vec<u16> = table.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
-    let sensors: Vec<u16> =
-        (0..proto_hmk::POSITIONS).map(|p| 4095u16.saturating_sub(rest[p % 15 * 6 + p / 15])).collect();
-    proto_hmk::board_matches(&sensors)
+/// A calibração da Akko mostra onde há tecla. Confere as 126 posições: as 83
+/// teclas com leitura de tecla solta, o fundo abaixo dela, e as outras vazias.
+fn stock_board_matches(rest: &[u8], bottom: &[u8]) -> bool {
+    const MARK: [u8; 4] = [0x00, 0x01, 0x55, 0xAA];
+    const EMPTY: (u16, u16) = (0, 0xFE0C);
+    if rest.len() != STOCK_PAGE || bottom.len() != STOCK_PAGE || !rest.ends_with(&MARK) || !bottom.ends_with(&MARK) {
+        return false;
+    }
+    let at = |table: &[u8], slot: usize| u16::from_le_bytes([table[2 * slot], table[2 * slot + 1]]);
+    (0..STOCK_SLOTS).all(|slot| {
+        let (up, down) = (at(rest, slot), at(bottom, slot));
+        if model::KEYS.iter().any(|key| key.slot as usize == slot) {
+            // No teclado do autor: repouso de 2598 a 3020, e o fundo de 673 a 989
+            // abaixo. Uma tecla nunca calibrada até o fundo fica com o valor vazio.
+            (2200..=3400).contains(&up) && (down == EMPTY.1 || (300..=1700).contains(&up.saturating_sub(down)))
+        } else {
+            (up, down) == EMPTY
+        }
+    })
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -307,21 +405,46 @@ mod tests {
         assert!(Image::official(&bytes).is_none(), "só o arquivo oficial exato serve para a volta");
     }
 
-    #[test]
-    fn placa_diferente_e_recusada_antes_de_apagar() {
+    /// As duas páginas de calibração do teclado do autor.
+    pub(crate) fn author_tables() -> (Vec<u8>, Vec<u8>) {
         let csv = include_str!("../../../../tac75-specs/dados/calibracao-lida-2026-12-24.csv");
-        let mut memory = vec![0; 96_256];
-        let at = STOCK_REST - STOCK_MEMORY;
+        let (mut rest, mut bottom) = (vec![0; STOCK_PAGE], vec![0; STOCK_PAGE]);
+        bottom[..2 * STOCK_SLOTS].copy_from_slice(&0xFE0Cu16.to_le_bytes().repeat(STOCK_SLOTS));
         for line in csv.lines().skip(1) {
             let f: Vec<usize> = line.split(',').map(|v| v.parse().unwrap()).collect();
-            memory[at + 2 * f[1]..][..2].copy_from_slice(&(f[2] as u16).to_le_bytes());
+            rest[2 * f[1]..][..2].copy_from_slice(&(f[2] as u16).to_le_bytes());
+            bottom[2 * f[1]..][..2].copy_from_slice(&(f[3] as u16).to_le_bytes());
         }
-        assert!(stock_board_matches(&memory), "a placa do usuário");
-        // Duas colunas trocadas mudam os vazios de lugar.
-        let (a, b) = (memory[at + 12..at + 24].to_vec(), memory[at + 24..at + 36].to_vec());
-        memory[at + 12..at + 24].copy_from_slice(&b);
-        memory[at + 24..at + 36].copy_from_slice(&a);
-        assert!(!stock_board_matches(&memory));
-        assert!(!stock_board_matches(&[]));
+        for page in [&mut rest, &mut bottom] {
+            page[STOCK_PAGE - 4..].copy_from_slice(&[0, 1, 0x55, 0xAA]);
+        }
+        (rest, bottom)
+    }
+
+    #[test]
+    fn placa_diferente_e_recusada_antes_de_apagar() {
+        let (rest, bottom) = author_tables();
+        assert!(stock_board_matches(&rest, &bottom), "a placa do autor");
+        let refused = |change: &dyn Fn(&mut Vec<u8>, &mut Vec<u8>)| {
+            let (mut rest, mut bottom) = (rest.clone(), bottom.clone());
+            change(&mut rest, &mut bottom);
+            !stock_board_matches(&rest, &bottom)
+        };
+        let empty = (0..STOCK_SLOTS).filter(|s| model::KEYS.iter().all(|k| k.slot as usize != *s));
+        for slot in empty {
+            assert!(refused(&|rest, _| rest[2 * slot + 1] = 11), "tecla a mais na posição {slot}");
+        }
+        for key in model::KEYS.iter() {
+            let slot = key.slot as usize;
+            assert!(refused(&|rest, _| rest[2 * slot..][..2].fill(0)), "falta a tecla {}", key.label);
+            assert!(refused(&|rest, bottom| rest[2 * slot..][..2].copy_from_slice(&bottom[2 * slot..][..2])));
+        }
+        assert!(refused(&|rest, _| *rest.last_mut().unwrap() = 0), "sem a marca");
+        assert!(refused(&|_, bottom| bottom[STOCK_PAGE - 2] = 0));
+        assert!(refused(&|rest, _| rest.truncate(252)));
+        assert!(refused(&|rest, bottom| (rest.fill(0xFF), bottom.fill(0xFF)).0));
+        // Uma tecla que nunca foi calibrada até o fundo não impede.
+        let first = 2 * model::KEYS[0].slot as usize;
+        assert!(!refused(&|_, bottom| bottom[first..][..2].copy_from_slice(&0xFE0Cu16.to_le_bytes())));
     }
 }

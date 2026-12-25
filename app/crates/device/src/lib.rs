@@ -2,6 +2,7 @@
 
 mod akko;
 pub mod backup;
+mod download;
 mod keyboard;
 mod own;
 mod snapshot;
@@ -34,6 +35,10 @@ pub enum LinkError {
     Updating,
     /// Outra janela deste app, ou um teste, já está usando o teclado.
     InUse,
+    /// Um TAC75 HE com a placa da BY Tech. Por fora é igual, mas fala outra língua.
+    OtherController,
+    /// Outro teclado da mesma plataforma, com o mesmo USB do TAC75 HE.
+    OtherModel,
     /// O cabo saiu ou o Windows recusou o acesso.
     Lost,
 }

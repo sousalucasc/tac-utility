@@ -91,6 +91,11 @@ impl Virtual {
         self.talk(b'C', &[0xF3])[0] == 1
     }
 
+    /// O bootloader ligou a 5.02.
+    fn has_akko(&self) -> bool {
+        self.talk(b'C', &[0xF3])[0] == 2
+    }
+
     fn power_cycle(&self) {
         self.talk(b'C', &[0xF1]);
     }
@@ -125,15 +130,35 @@ impl Connector for Virtual {
 
 impl Finder for Virtual {
     fn find(&mut self) -> Result<Found, LinkError> {
-        Ok(match self.is_updating() {
-            true => Found::Updating(Box::new(self.clone())),
-            false => Found::Own(Box::new(self.clone())),
+        Ok(match (self.is_updating(), self.has_akko()) {
+            (true, _) => Found::Updating(Box::new(self.clone())),
+            (_, true) => Found::Stock(Box::new(FakeStock(self.clone(), akko_memory(), Arc::default(), 0x0502))),
+            _ => Found::Own(Box::new(self.clone())),
         })
     }
 
     fn is_busy(&mut self) -> bool {
         false
     }
+
+    fn official(&mut self) -> Option<Vec<u8>> {
+        Some(served())
+    }
+}
+
+/// O que o servidor da Akko manda: a 5.02 compactada.
+fn served() -> Vec<u8> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    std::fs::read(root.join("tac75-specs/firmware-oficial/2782_v502.deflate")).unwrap()
+}
+
+/// A memória de ajustes da Akko, com a calibração do autor.
+fn akko_memory() -> Vec<u8> {
+    let (rest, bottom) = update::tests::author_tables();
+    let mut memory = vec![0xFF; update::FLASH_END - STOCK_MEMORY];
+    memory[0x9800..0xA000].copy_from_slice(&rest);
+    memory[0xA000..0xA800].copy_from_slice(&bottom);
+    memory
 }
 
 impl BootLink for Virtual {
@@ -154,26 +179,31 @@ struct FromAkko {
     board: Virtual,
     memory: Vec<u8>,
     entered: Arc<Mutex<bool>>,
+    version: u16,
+    internet: bool,
 }
 
 impl FromAkko {
     fn new(board: &Virtual) -> Self {
-        // A memória de ajustes da Akko, com a calibração do usuário.
-        let csv = include_str!("../../../../tac75-specs/dados/calibracao-lida-2026-12-24.csv");
-        let mut memory = vec![0; 0x0804_0000 - STOCK_MEMORY];
-        for line in csv.lines().skip(1) {
-            let f: Vec<usize> = line.split(',').map(|v| v.parse().unwrap()).collect();
-            memory[0x9800 + 2 * f[1]..][..2].copy_from_slice(&(f[2] as u16).to_le_bytes());
+        FromAkko {
+            board: board.clone(),
+            memory: akko_memory(),
+            entered: Arc::default(),
+            version: 0x0503,
+            internet: true,
         }
-        FromAkko { board: board.clone(), memory, entered: Arc::default() }
     }
 }
 
-struct FakeStock(Virtual, Vec<u8>, Arc<Mutex<bool>>);
+struct FakeStock(Virtual, Vec<u8>, Arc<Mutex<bool>>, u16);
 
 impl Stock for FakeStock {
-    fn memory(&mut self) -> Result<Vec<u8>, LinkError> {
-        Ok(self.1.clone())
+    fn version(&mut self) -> Result<u16, LinkError> {
+        Ok(self.3)
+    }
+
+    fn read(&mut self, range: std::ops::Range<usize>) -> Result<Vec<u8>, LinkError> {
+        Ok(self.1[range.start - STOCK_MEMORY..range.end - STOCK_MEMORY].to_vec())
     }
 
     fn enter_update(&mut self) -> Result<(), LinkError> {
@@ -188,11 +218,16 @@ impl Finder for FromAkko {
         if *self.entered.lock().unwrap() {
             return self.board.find();
         }
-        Ok(Found::Stock(Box::new(FakeStock(self.board.clone(), self.memory.clone(), self.entered.clone()))))
+        let stock = FakeStock(self.board.clone(), self.memory.clone(), self.entered.clone(), self.version);
+        Ok(Found::Stock(Box::new(stock)))
     }
 
     fn is_busy(&mut self) -> bool {
         false
+    }
+
+    fn official(&mut self) -> Option<Vec<u8>> {
+        self.internet.then(served)
     }
 }
 
@@ -418,13 +453,13 @@ fn troca_o_firmware_da_akko_pelo_nosso() {
     let (board, copies) = (Virtual::new(), folder("akko"));
     let mut finder = FromAkko::new(&board);
     let mut steps = Vec::new();
-    let result = update::install(&mut finder, &Image::own(), &copies.0, |step, _| {
+    let result = update::install(&mut finder, &Image::own(), &copies.0, false, |step, _| {
         if steps.last() != Some(&step) {
             steps.push(step);
         }
     });
     assert_eq!(result, Ok(()));
-    assert_eq!(steps, [Step::Saving, Step::Entering, Step::Sending, Step::Restarting]);
+    assert_eq!(steps, [Step::Rescue, Step::Saving, Step::Entering, Step::Sending, Step::Restarting]);
     let saved = std::fs::read_dir(copies.0.join("memoria")).unwrap().next().unwrap().unwrap();
     assert_eq!(std::fs::read(saved.path()).unwrap(), finder.memory);
     let now = board.read();
@@ -439,10 +474,23 @@ fn troca_o_firmware_da_akko_pelo_nosso() {
 fn placa_errada_ou_ocupada_nao_apaga_nada() {
     let (board, copies) = (Virtual::new(), folder("placa"));
     let mut finder = FromAkko::new(&board);
+    let right = finder.memory.clone();
     finder.memory[0x9800 + 20..][..2].copy_from_slice(&2800u16.to_le_bytes());
-    let result = update::install(&mut finder, &Image::own(), &copies.0, |_, _| {});
+    assert_eq!(update::check_stock(&mut finder), Err(UpdateError::OtherBoard));
+    let result = update::install(&mut finder, &Image::own(), &copies.0, false, |_, _| {});
     assert_eq!(result, Err(UpdateError::OtherBoard));
     assert!(!*finder.entered.lock().unwrap(), "o comando que apaga não foi enviado");
+    // Placa certa, com uma versão que ninguém conferiu.
+    (finder.memory, finder.version) = (right, 0x0504);
+    assert_eq!(update::check_stock(&mut finder), Err(UpdateError::OtherVersion(0x0504)));
+    let result = update::install(&mut finder, &Image::own(), &copies.0, false, |_, _| {});
+    assert_eq!(result, Err(UpdateError::OtherVersion(0x0504)));
+    // Tudo certo, mas sem como voltar depois.
+    (finder.version, finder.internet) = (0x0503, false);
+    assert_eq!(update::check_stock(&mut finder), Ok(0x0503));
+    let result = update::install(&mut finder, &Image::own(), &copies.0, false, |_, _| {});
+    assert_eq!(result, Err(UpdateError::NoRescue));
+    assert!(!*finder.entered.lock().unwrap());
 
     struct Busy;
     impl Finder for Busy {
@@ -452,8 +500,11 @@ fn placa_errada_ou_ocupada_nao_apaga_nada() {
         fn is_busy(&mut self) -> bool {
             true
         }
+        fn official(&mut self) -> Option<Vec<u8>> {
+            panic!("nem usa a internet");
+        }
     }
-    assert_eq!(update::install(&mut Busy, &Image::own(), &copies.0, |_, _| {}), Err(UpdateError::Busy));
+    assert_eq!(update::install(&mut Busy, &Image::own(), &copies.0, false, |_, _| {}), Err(UpdateError::Busy));
 }
 
 /// Falha um envio no meio, como um cabo com mau contato.
@@ -468,6 +519,9 @@ impl Finder for Flaky {
     }
     fn is_busy(&mut self) -> bool {
         false
+    }
+    fn official(&mut self) -> Option<Vec<u8>> {
+        None
     }
 }
 
@@ -490,13 +544,80 @@ impl BootLink for Flaky {
     }
 }
 
+/// Neste estado, dezenas de teclados de outras marcas aparecem iguais.
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn em_atualizacao_so_grava_se_o_usuario_confirmar() {
+    let (board, copies) = (Virtual::new(), folder("confirmar"));
+    board.talk(b'C', &[0xF4]);
+    assert!(board.is_updating());
+    let mut finder = board.clone();
+    assert_eq!(update::check_stock(&mut finder), Err(UpdateError::Unverified));
+    let result = update::install(&mut finder, &Image::own(), &copies.0, false, |_, _| panic!("não começa"));
+    assert_eq!(result, Err(UpdateError::Unverified));
+    assert!(board.is_updating());
+    assert_eq!(update::install(&mut finder, &Image::own(), &copies.0, true, |_, _| {}), Ok(()));
+    assert_eq!(board.read().firmware, Firmware::Own { confirmed: true });
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn volta_para_a_akko_pelo_app() {
+    let board = Virtual::new();
+    let (mut app, _) = App::open(&board, "volta");
+    app.send(Command::Official);
+    let official = |e| match e {
+        Event::Official(image) => Some(image),
+        _ => None,
+    };
+    let image = app.until(official).expect("baixou a oficial");
+    assert_eq!(image.target(), Target::Official);
+    let kept = app._folder.0.join("akko-5.02.bin");
+    assert_eq!(std::fs::read(&kept).unwrap().len(), 133_696, "fica no PC, descompactada");
+    app.send(Command::Install { image, sure: false });
+    let result = app.until(|e| match e {
+        Event::Updated(target, result) => Some((target, result)),
+        _ => None,
+    });
+    assert_eq!(result, (Target::Official, Ok(())));
+    assert!(board.has_akko());
+}
+
+#[test]
+#[ignore = "usa a 5.02 da Akko, que não está no repositório"]
+fn a_oficial_guardada_dispensa_a_internet() {
+    struct Offline(bool);
+    impl Finder for Offline {
+        fn find(&mut self) -> Result<Found, LinkError> {
+            Ok(Found::Nothing)
+        }
+        fn is_busy(&mut self) -> bool {
+            false
+        }
+        fn official(&mut self) -> Option<Vec<u8>> {
+            self.0.then(|| vec![1; 60_000])
+        }
+    }
+    let copies = folder("guardada");
+    assert!(update::official(&mut Offline(false), &copies.0).is_none());
+    assert!(update::official(&mut Offline(true), &copies.0).is_none(), "o servidor mandou outra coisa");
+    assert!(!copies.0.join("akko-5.02.bin").exists());
+    let packed = served();
+    assert!(update::keep_official(&copies.0, &packed[..packed.len() / 2]).is_none(), "pela metade");
+    let image = update::keep_official(&copies.0, &packed).expect("a que o servidor da Akko manda");
+    assert_eq!(update::official(&mut Offline(false), &copies.0), Some(image));
+    // Um arquivo estragado no PC não vale.
+    std::fs::write(copies.0.join("akko-5.02.bin"), [0; 133_696]).unwrap();
+    assert!(update::official(&mut Offline(false), &copies.0).is_none());
+}
+
 #[test]
 #[ignore = "usa o firmware compilado"]
 fn falha_no_meio_e_repetida() {
     let (board, copies) = (Virtual::new(), folder("falha"));
     let mut finder = Flaky(board.clone(), Arc::new(Mutex::new(Some(200))));
     let mut starts = 0;
-    let result = update::install(&mut finder, &Image::own(), &copies.0, |step, ratio| {
+    let result = update::install(&mut finder, &Image::own(), &copies.0, false, |step, ratio| {
         starts += (step == Step::Sending && ratio == 0.) as u32;
     });
     assert_eq!((result, starts), (Ok(()), 2));
@@ -511,7 +632,7 @@ fn sensores_fora_do_lugar_nao_sao_aprovados() {
     board.talk(b'C', &[0xF6, position(key("D"))]);
     let empty = (0..90).find(|p| (0..KEYS.len()).all(|k| position(k) != *p)).unwrap();
     board.talk(b'C', &[0xF7, empty]);
-    let result = update::install(&mut board.clone(), &Image::own(), &copies.0, |_, _| {});
+    let result = update::install(&mut board.clone(), &Image::own(), &copies.0, false, |_, _| {});
     assert_eq!(result, Err(UpdateError::WrongBoard));
     drop(App::open(&board, "sensores"));
     assert_eq!(board.read().firmware, Firmware::Own { confirmed: false }, "abrir o app também não aprova");
@@ -524,7 +645,7 @@ fn sensores_fora_do_lugar_nao_sao_aprovados() {
 fn app_troca_e_reconecta_sozinho() {
     let board = Virtual::new();
     let (mut app, first) = App::open(&board, "app");
-    app.send(Command::Install(Image::own()));
+    app.send(Command::Install { image: Image::own(), sure: false });
     let result = app.until(|e| match e {
         Event::Updated(Target::Own, result) => Some(result),
         _ => None,
@@ -547,7 +668,7 @@ fn app_troca_e_reconecta_sozinho() {
         _ => None,
     });
     assert_eq!(problem, crate::Problem::Link(LinkError::Updating));
-    app.send(Command::Install(Image::own()));
+    app.send(Command::Install { image: Image::own(), sure: true });
     app.until(|e| matches!(e, Event::Connected(_)).then_some(()));
 }
 

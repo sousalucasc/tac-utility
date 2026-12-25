@@ -171,8 +171,8 @@ Already on the custom firmware? Updating keeps your settings, profiles and calib
 |---|---|
 | **Akko's firmware is erased** | This happens before the new one is sent, and the original cannot be backed up first |
 | **There is no way back to 5.03** | Akko does not publish it. The only way back is the official 5.02 |
-| **Going back to 5.02 was never tested on a real keyboard** | Only on a simulated one. You also have to find the 5.02 file yourself: it belongs to Akko and is not included here |
-| **It was tested on a single keyboard** | A TAC75 HE that was on 5.03. Another board revision may have its sensors in other places |
+| **Going back to 5.02 was never tested on a real keyboard** | Only on a simulated one, running the original bootloader. TEC downloads the 5.02 from Akko's server and keeps it on your PC before erasing anything |
+| **It was tested on a single keyboard** | A TAC75 HE that was on 5.03. TEC refuses any board or Akko version it does not recognize, but it cannot see everything |
 | **You may have to open the keyboard** | A guard returns it to update mode if the firmware fails, but it cannot cover a fault that happens before the guard runs. Then only an SWD programmer helps |
 | **All four profiles are erased** | The app backs up and restores **only the active one** |
 | **Your warranty may not cover it** | This is unofficial firmware |
@@ -181,7 +181,10 @@ Already on the custom firmware? Updating keeps your settings, profiles and calib
 > [!WARNING]
 > **Do not install it if** your keyboard is not an **Akko TAC75 HE** with USB `3151:502D` and ID `2782`, even if it looks the same; if it is your only keyboard; or if you cannot accept losing it.
 
-**What TEC does to lower the risk:** it checks the sensors before erasing, backs up the active profile, sends the firmware in blocks that the keyboard verifies, and only approves it if the sensors match. This lowers the risk. It does not remove it.
+> [!IMPORTANT]
+> **The TAC75 HE is sold with two different boards that look the same.** The custom firmware is only for the one with USB `3151:502D`. TEC tells them apart by itself. Without plugging it in, the serial number on the label under the keyboard gives a hint: Akko's download page reportedly assigns this board to serials whose last five digits are **32000 or less**.
+
+**What TEC does to lower the risk:** before erasing Akko's firmware, it checks the USB ID, the model ID, the Akko version (5.02 or 5.03) and the position of all 83 keys, and refuses if anything is different. It also saves Akko's 5.02 on your PC, backs up the active profile, sends the firmware in blocks that the keyboard verifies, and only approves it if the sensors match. The confirm button stays locked for five seconds, so you can read the warning. This lowers the risk. It does not remove it.
 
 ### If something goes wrong
 

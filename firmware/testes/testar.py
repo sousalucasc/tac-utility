@@ -1193,6 +1193,26 @@ def test_gravar_pelo_bootloader_original():
     ready(boot(flash))
 
 
+def test_volta_para_a_5_02():
+    """O bootloader original grava a 5.02 por cima da nossa, inteira, e a liga."""
+    flash = new_flash()
+    add_calibration(flash)
+    calibration_pages = bytes(flash[0x32000:0x33000])
+    official = OFFICIAL.read_bytes()
+    board = update_board(flash)
+    try:
+        for _ in transfer(board, official[0x5000:]):
+            pass
+        board.boot_loop(5)
+        raise AssertionError("devia reiniciar no fim")
+    except Reset:
+        board.off()
+    assert flash[: len(official)] == official, "bootloader e 5.02 iguais ao arquivo oficial"
+    assert flash[0x32000:0x33000] == calibration_pages, "a calibração da Akko continua"
+    assert not board.errors, board.errors
+    assert Board(flash, SYM).bootloader() == "aplicativo"
+
+
 def test_transferencia_interrompida():
     """Cabo ou programa parando no meio, em pontos variados: sempre dá para repetir."""
     image = bytes(new_flash()[0x5000:0x28000]).rstrip(b"\xff")

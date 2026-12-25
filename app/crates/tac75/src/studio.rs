@@ -9,8 +9,10 @@ use std::{
 };
 
 use device::{
-    backup, update::Step, Backup, Command, Connection, Event, LinkError, Problem, ProfileIndex, Snapshot, Stage,
-    WriteError, Writer, NOMINAL_TRAVEL,
+    backup,
+    update::{Step, UpdateError},
+    Backup, Command, Connection, Event, LinkError, Problem, ProfileIndex, Snapshot, Stage, WriteError, Writer,
+    NOMINAL_TRAVEL,
 };
 use futures_util::{Stream, StreamExt};
 use gpui::{
@@ -226,6 +228,10 @@ pub struct Studio {
 
     pub engine: KeyEngine,
     pub update: Update,
+    /// Resposta da conferência do teclado, antes de apagar o firmware da Akko.
+    pub checked: Option<Result<u16, UpdateError>>,
+    /// Número da contagem do aviso que vale agora.
+    pub countdown: u32,
     /// A gravação partiu do firmware próprio, e não do da Akko.
     pub was_own: bool,
     pub source: Source,
@@ -279,6 +285,8 @@ impl Studio {
 
             engine: KeyEngine::default(),
             update: Update::Idle,
+            checked: None,
+            countdown: 0,
             was_own: false,
             source: Source::Demo,
 
@@ -350,6 +358,16 @@ impl Studio {
     pub fn on_event(&mut self, event: Event) {
         match (event, &mut self.source) {
             (Event::Updating(step, ratio), _) => self.update = Update::Running(step, ratio),
+            (Event::Checked(result), _) => self.checked = Some(result),
+            (Event::Official(image), _) => {
+                // Quem saiu da tela no meio desistiu.
+                if matches!(self.update, Update::Fetching) {
+                    self.update = match image {
+                        Some(image) => Update::confirm(image),
+                        None => Update::Failed(UpdateError::NoRescue),
+                    };
+                }
+            }
             (Event::Updated(target, result), _) => {
                 self.update = match result {
                     Ok(()) => Update::Done(target),
@@ -505,12 +523,15 @@ impl Studio {
     /// Começa a troca já confirmada na tela.
     pub fn install(&mut self) {
         self.was_own = self.is_own();
-        if !self.can_install() {
+        if !self.may_erase() {
             return;
         }
-        if let Update::Confirm(image) = std::mem::replace(&mut self.update, Update::Idle) {
+        // Só chega aqui quem leu, no aviso, que em atualização o teclado não diz o
+        // modelo.
+        let sure = self.is_waiting_firmware();
+        if let Update::Confirm { image, .. } = std::mem::replace(&mut self.update, Update::Idle) {
             self.update = Update::Running(Step::Saving, 0.);
-            self.send(Command::Install(image));
+            self.send(Command::Install { image, sure });
         }
     }
 
@@ -1664,6 +1685,13 @@ pub fn explain_write(error: WriteError) -> &'static str {
 pub fn explain(problem: Problem) -> &'static str {
     match problem {
         Problem::Link(LinkError::NotFound) => tr("Nenhum TAC75 HE encontrado. Conecte pelo cabo USB."),
+        Problem::Link(LinkError::OtherController) => {
+            tr("Este TAC75 HE tem a outra placa, da BY Tech. Ela é igual por fora, mas o TEC e o firmware dele não \
+             servem nela.")
+        }
+        Problem::Link(LinkError::OtherModel) => {
+            tr("O teclado conectado é de outro modelo. O TEC só funciona no Akko TAC75 HE.")
+        }
         Problem::Link(LinkError::InUse) => tr("Este app já está aberto em outra janela, ou há um teste rodando."),
         Problem::Link(LinkError::Updating) => {
             tr("O teclado está em atualização. Conclua em Ajustes, na tela Firmware.")
@@ -1683,7 +1711,7 @@ pub fn version(v: u16) -> String {
 pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp) {
     let dir = std::path::PathBuf::from(std::env::var("TAC75_CAPTURA").unwrap_or_else(|_| "capturas".into()));
     std::fs::create_dir_all(&dir).expect("pasta das capturas");
-    let scenes: [(&str, fn(&mut Studio)); 28] = [
+    let scenes: [(&str, fn(&mut Studio)); 30] = [
         ("01-rapidas", |s| s.page = Page::Quick),
         ("01b-rapidas-selecao", |s| {
             s.selected = [true; COUNT];
@@ -1778,7 +1806,15 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
             s.writer = Some(Writer::channel().0);
             s.page = Page::Firmware;
         }),
-        ("14-firmware-aviso", |s| s.update = Update::Confirm(device::update::Image::own())),
+        ("14-firmware-aviso", |s| {
+            s.update = Update::Confirm { image: device::update::Image::own(), left: 11 };
+            s.checked = Some(Ok(0x0503));
+        }),
+        ("14b-firmware-outra-placa", |s| s.checked = Some(Err(UpdateError::OtherBoard))),
+        ("14c-firmware-pronto-para-apagar", |s| {
+            s.update = Update::Confirm { image: device::update::Image::own(), left: 0 };
+            s.checked = Some(Ok(0x0503));
+        }),
         ("15-firmware-gravando", |s| s.on_event(Event::Updating(Step::Sending, 0.45))),
         ("16-firmware-pronto", |s| s.on_event(Event::Updated(device::update::Target::Own, Ok(())))),
         ("06-planejada", |s| s.go(Page::Advanced)),

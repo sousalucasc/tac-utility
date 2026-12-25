@@ -51,6 +51,10 @@ pub enum Event {
     /// Índice em `KEYS` e profundidade na escala do firmware.
     Depth(usize, Um),
     Disconnected(Problem),
+    /// É o teclado exato do firmware próprio? A versão da Akko que está nele.
+    Checked(Result<u16, UpdateError>),
+    /// A 5.02 da Akko, pronta para gravar. `None` se não deu para baixar.
+    Official(Option<Image>),
     /// Andamento da troca de firmware, de 0 a 1 em cada passo.
     Updating(Step, f32),
     Updated(Target, Result<(), UpdateError>),
@@ -84,8 +88,16 @@ pub enum Command {
     StartCalibration,
     FinishCalibration,
     CancelCalibration,
-    /// Troca o firmware. O teclado some e volta durante a troca.
-    Install(Image),
+    /// Confere se é o teclado exato do firmware próprio. Só lê.
+    Check,
+    /// Traz a 5.02 da Akko, do PC ou do servidor dela.
+    Official,
+    /// Troca o firmware. O teclado some e volta durante a troca. `sure` diz que o
+    /// usuário confirmou o modelo de um teclado em atualização.
+    Install {
+        image: Image,
+        sure: bool,
+    },
 }
 
 /// Envia pedidos para a tarefa do teclado.
@@ -154,8 +166,8 @@ pub(crate) fn spawn_with(
             while !flag.load(Ordering::Relaxed) {
                 let problem = match session(&mut connector, &events, &commands, &backups, &flag, &mut reported) {
                     Ok(None) => break,
-                    Ok(Some(image)) => {
-                        install(&mut connector, &events, &image, &backups);
+                    Ok(Some((image, sure))) => {
+                        install(&mut connector, &events, &image, sure, &backups);
                         reported = None;
                         continue;
                     }
@@ -171,11 +183,15 @@ pub(crate) fn spawn_with(
                     thread::park_timeout((until - Instant::now()).min(Duration::from_millis(100)));
                     // Um teclado sem firmware não conecta, mas aceita a troca.
                     let asked = commands.try_iter().filter_map(|c| match c {
-                        Command::Install(image) => Some(image),
+                        Command::Install { image, sure } => Some((image, sure)),
+                        Command::Official => {
+                            fetch(&mut connector, &events, &backups);
+                            None
+                        }
                         _ => None,
                     });
-                    if let Some(image) = asked.last() {
-                        install(&mut connector, &events, &image, &backups);
+                    if let Some((image, sure)) = asked.last() {
+                        install(&mut connector, &events, &image, sure, &backups);
                         reported = None;
                         break;
                     }
@@ -186,9 +202,14 @@ pub(crate) fn spawn_with(
     (Connection { stop, thread: Some(thread), writer }, receiver)
 }
 
-fn install(connector: &mut impl Connector, events: &UnboundedSender<Event>, image: &Image, backups: &Path) {
+fn fetch(connector: &mut impl Connector, events: &UnboundedSender<Event>, backups: &Path) {
+    let image = connector.finder().and_then(|finder| update::official(finder, backups));
+    let _ = events.unbounded_send(Event::Official(image));
+}
+
+fn install(connector: &mut impl Connector, events: &UnboundedSender<Event>, image: &Image, sure: bool, backups: &Path) {
     let Some(finder) = connector.finder() else { return };
-    let result = update::install(finder, image, backups, |step, ratio| {
+    let result = update::install(finder, image, backups, sure, |step, ratio| {
         let _ = events.unbounded_send(Event::Updating(step, ratio));
     });
     let _ = events.unbounded_send(Event::Updated(image.target(), result));
@@ -205,7 +226,7 @@ fn session(
     backups: &Path,
     stop: &AtomicBool,
     reported: &mut Option<Problem>,
-) -> Result<Option<Image>, Problem> {
+) -> Result<Option<(Image, bool)>, Problem> {
     let emit = |event| {
         let _ = events.unbounded_send(event);
     };
@@ -296,16 +317,22 @@ fn session(
                     keyboard.calibrate(Calibrate::Cancel)?;
                     emit(Event::Calibration(Stage::Cancelled));
                 }
-                Command::Install(image) if calibrating.is_none() => {
+                Command::Check => {
+                    if let Some(finder) = connector.finder() {
+                        emit(Event::Checked(update::check_stock(finder)));
+                    }
+                }
+                Command::Official => fetch(connector, events, backups),
+                Command::Install { image, sure } if calibrating.is_none() => {
                     // Uma cópia legível do perfil, para trazer os ajustes depois.
                     if backup::save(backups, &known).is_err() {
                         emit(Event::Updated(image.target(), Err(UpdateError::Backup)));
                         continue;
                     }
                     keyboard.end()?;
-                    return Ok(Some(image));
+                    return Ok(Some((image, sure)));
                 }
-                Command::Install(_)
+                Command::Install { .. }
                 | Command::SelectProfile(_)
                 | Command::StartCalibration
                 | Command::FinishCalibration

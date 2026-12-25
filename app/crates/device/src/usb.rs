@@ -1,6 +1,7 @@
 use std::{
     ffi::CString,
     fs::File,
+    ops::Range,
     os::windows::process::CommandExt,
     thread::sleep,
     time::{Duration, Instant},
@@ -11,14 +12,16 @@ use model::{Light, Settings};
 use proto_akko::{Identity, KeyboardEvent, ProfileIndex, Reply, Request, PID, VID};
 
 use crate::{
-    update::{BootLink, Finder, Found, Stock, STOCK_MEMORY},
+    download,
+    update::{BootLink, Finder, Found, Stock, FLASH_END, STOCK_MEMORY},
     Calibrate, Connector, Exchange, KeyEvent, Keyboard, Link, LinkError, Own, Snapshot,
 };
 
 const VENDOR_PAGE: u16 = 0xFFFF;
+/// O TAC75 HE também é vendido com esta outra placa, igual por fora.
+const BY_TECH: (u16, u16) = (0x38EE, 0x0016);
 const BOOT_PIDS: [u16; 2] = [0x502A, 0x5024];
 const BOOT_PAGE: u16 = 0xFF01;
-const FLASH_END: usize = 0x0804_0000;
 const MACROS: usize = 0x0802_B800;
 /// Apaga os ajustes e reinicia em atualização. Só a troca de firmware usa.
 const ENTER_UPDATE: [u8; 5] = [0x7F, 0x55, 0xAA, 0x55, 0xAA];
@@ -56,11 +59,17 @@ impl Connector for Usb {
                 .collect()
         };
         // Outras marcas usam o mesmo VID/PID: a identidade é o primeiro comando.
+        let mut other_model = false;
         for path in paths(CONFIG) {
             let Ok(config) = api.open_path(&path) else { continue };
             let mut link = UsbLink { config, events: None };
-            if !link.query(Request::Identity).is_ok_and(|r| Identity::decode(&r).is_ok()) {
-                continue;
+            match link.query(Request::Identity).map(|r| Identity::decode(&r)) {
+                Ok(Ok(_)) => {}
+                Ok(Err(proto_akko::Error::WrongModel(_))) => {
+                    other_model = true;
+                    continue;
+                }
+                _ => continue,
             }
             // Com dois teclados parecidos, não dá para saber de qual é o evento.
             if let [events] = paths(EVENTS).as_slice() {
@@ -80,7 +89,13 @@ impl Connector for Usb {
                 return Ok(UsbKeyboard::Own(Own::new(link)));
             }
         }
-        Err(if self.boot_paths()?.is_empty() { LinkError::NotFound } else { LinkError::Updating })
+        let by_tech = api.device_list().any(|d| (d.vendor_id(), d.product_id()) == BY_TECH);
+        Err(match (self.boot_paths()?.is_empty(), other_model, by_tech) {
+            (false, ..) => LinkError::Updating,
+            (_, true, _) => LinkError::OtherModel,
+            (.., true) => LinkError::OtherController,
+            _ => LinkError::NotFound,
+        })
     }
 
     fn finder(&mut self) -> Option<&mut dyn Finder> {
@@ -147,6 +162,10 @@ impl Finder for Usb {
             ["iot_manager", "common_hid", "akko"].iter().any(|name| names.contains(name))
         })
     }
+
+    fn official(&mut self) -> Option<Vec<u8>> {
+        download::official()
+    }
 }
 
 struct BootUsb(HidDevice);
@@ -168,9 +187,14 @@ impl BootLink for BootUsb {
 }
 
 impl Stock for UsbLink {
-    fn memory(&mut self) -> Result<Vec<u8>, LinkError> {
+    fn version(&mut self) -> Result<u16, LinkError> {
+        let reply = self.query(Request::Identity)?;
+        Identity::decode(&reply).map(|id| id.version).map_err(|_| LinkError::Lost)
+    }
+
+    fn read(&mut self, range: Range<usize>) -> Result<Vec<u8>, LinkError> {
         let mut bytes = Vec::new();
-        for address in (STOCK_MEMORY..FLASH_END).step_by(64) {
+        for address in range.step_by(64) {
             let request = read_flash(address);
             // Outro programa pode misturar respostas: só vale repetida.
             let mut last = self.read_raw(request)?;
