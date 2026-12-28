@@ -1,0 +1,63 @@
+# Publica o release quando uma tag v* chega. As notas ficam em app/release/notas.md.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Confere a versão
+        run: |
+          $version = (Select-String -Path app/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:TAG) { throw "A tag é $env:TAG, mas o app é $version" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+          $line = Select-String -Path firmware/libhmk/include/common.h -Pattern 'FIRMWARE_VERSION 0x(\w\w)(\w\w)'
+          $major = [int]$line.Matches[0].Groups[1].Value
+          $minor = $line.Matches[0].Groups[2].Value
+          if ($minor -eq '00') { $minor = '0' }
+          "FIRMWARE=$major.$minor" >> $env:GITHUB_ENV
+
+      - name: Compila e testa
+        working-directory: app
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          cargo test --release --locked -p model -p nucleo -p proto-hmk -p proto-akko
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --release --locked -p tac75
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Monta os arquivos
+        run: |
+          New-Item -ItemType Directory saida/TEC | Out-Null
+          Copy-Item app/target/release/tec.exe, app/release/README.txt, app/release/LEIA-ME.txt, app/assets/fonts/OFL.txt saida/TEC
+          Copy-Item firmware/libhmk/LICENSE saida/TEC/GPL-3.0.txt
+          $zip = "TEC-$env:VERSION-windows-x64.zip"
+          $bin = "tac75he-firmware-$env:FIRMWARE.bin"
+          Compress-Archive saida/TEC "saida/$zip"
+          Copy-Item firmware/pronto/tac75he.bin "saida/$bin"
+          $sums = foreach ($f in $zip, $bin) { "$((Get-FileHash "saida/$f").Hash.ToLower())  $f" }
+          $fence = '```'
+          $notes = (Get-Content app/release/notas.md -Raw) + "`n<details><summary>SHA-256</summary>`n`n$fence`n" + ($sums -join "`n") + "`n$fence`n</details>`n"
+          Set-Content saida/notas.md $notes -Encoding utf8
+
+      - name: Publica
+        run: |
+          gh release create $env:TAG "saida/TEC-$env:VERSION-windows-x64.zip" "saida/tac75he-firmware-$env:FIRMWARE.bin" --title "TEC $env:VERSION" --notes-file saida/notas.md --latest --verify-tag
