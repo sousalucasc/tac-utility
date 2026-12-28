@@ -93,6 +93,8 @@ Uma cor para todas as teclas, com brilho. O teclado acompanha enquanto você arr
 | Remapear, com a camada Fn | ✅ | ✅ |
 | Profundidade ao vivo | ✅ | ✅ |
 | Calibração guiada | ✅ | Um aperto por tecla |
+| Auto calibração, aprendida no uso | ❌ | ✅ |
+| Leitura que acompanha o dedo rápido | – | ✅ |
 | Deadzone no fundo | Só em apertos lentos | **Em qualquer velocidade** |
 | Rapid Trigger contínuo | ❌ | ✅ |
 | Switch diferente por tecla, com espaçador | ❌ | ✅ |
@@ -111,17 +113,27 @@ O Rapid Trigger olha só a **distância**. O Direct Trigger olha também a **vel
 | | Rapid Trigger | Direct Trigger |
 |---|---|---|
 | Reage a | Uma distância fixa | Distância e velocidade do dedo |
-| Filtro de ruído | Sempre igual | Fica leve enquanto a tecla se mexe |
 | Menor sensibilidade | 0,10 mm | 0,05 mm |
 | Toque duplo | – | O limiar sobe depois de cada toque, por uns 8 ms |
 
-Em um teclado **simulado**, ele soltou a tecla de 2 a 3 ms antes do Rapid Trigger. Isso ainda não foi medido em um teclado de verdade.
+Desde o firmware 2.0, todas as teclas usam o filtro leve que era só do Direct Trigger, então a diferença entre os dois é pequena.
 
 **Para experimentar:** ligue em **Ajustes > Configurações gerais > Experimental** e depois ative nas teclas que quiser, na tela **Rapid Trigger**. Cada aperto continua sendo um aperto: ele nunca cria nem adivinha um toque.
 
 <div align="center">
 <img src="imagens/pt/rapid.png" width="820" alt="Tela Rapid Trigger, com o RT Contínuo e o Direct Trigger ligados em B, N e M">
 </div>
+
+## Velocidade
+
+O firmware 2.0 suaviza menos os sensores quando o dedo é rápido, e lê mais vezes a linha com as suas teclas em Rapid Trigger. Quanto a leitura anda atrás do dedo, medido em um teclado de verdade:
+
+| | Antes | Firmware 2.0 |
+|---|:---:|:---:|
+| Linha com teclas em Rapid Trigger ou Direct Trigger | 3,9 ms | **0,6 ms** |
+| Outra linha medida | 3,9 ms | **0,9 ms** |
+
+Não há nada para ligar: o teclado escolhe a linha sozinho.
 
 ## Como começar
 
@@ -199,7 +211,7 @@ Já usa o firmware próprio? A atualização mantém ajustes, perfis e calibraç
 
 - **Um programa por vez.** Outro programa falando com o teclado pode trocar as respostas.
 - **Os milímetros são estimados.** As curvas dos switches não foram medidas com instrumento, e em 11 modelos até o curso é suposto.
-- **Trocou um switch ou mexeu em espaçador?** Calibre essas teclas de novo. Até lá, a profundidade sai errada.
+- **Trocou um switch ou um espaçador?** Calibre essas teclas de novo, ou ligue a **Auto calibração** em **Ajustes > Calibração** e continue digitando: pode levar uns 40 apertos completos por tecla. Até lá, a profundidade delas fica errada.
 - **Atuação muito rasa:** no firmware próprio, abaixo de uns 0,2 mm a tecla aciona por volta desse ponto, por causa do filtro de ruído. Com valores assim, encostar de leve já conta como aperto.
 - **SmartScreen:** o executável não é assinado, então o Windows pode avisar. Baixe só da [página de versões](https://github.com/sousalucasc/tac-utility/releases) e confira o SHA-256.
 - **Veio do TAC75 Config?** É o mesmo app, com nome novo. O TEC leva seus perfis e cópias para a pasta dele na primeira vez que abre.

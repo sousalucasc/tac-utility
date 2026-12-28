@@ -236,7 +236,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("BAIXA", "LOW"),
     ("RT Contínuo", "Continuous RT"),
     ("Ligado, o Rapid Trigger só termina quando a tecla é solta por completo. Desligado, termina no ponto de atuação.", "When on, Rapid Trigger only ends when the key is fully released. When off, it ends at the actuation point."),
-    ("Usa um filtro mais leve e mede o ruído de cada tecla. A sensibilidade pode descer até 0,05 mm.", "Uses a lighter filter and measures each key's noise. Sensitivity can go down to 0.05 mm."),
+    ("Reage à velocidade do dedo e mede o ruído de cada tecla. A sensibilidade pode descer até 0,05 mm.", "Reacts to finger speed and measures each key's noise. Sensitivity can go down to 0.05 mm."),
     ("Sem folga, como um pedal direct drive: acompanha a velocidade do dedo e conta toques mais curtos.", "No slack, like a direct drive pedal: it follows your finger speed and counts shorter strokes."),
     ("Precisa do firmware 1.06. Atualize na tela Firmware.", "Needs firmware 1.06. Update on the Firmware screen."),
     ("O firmware original não tem esta opção. Ela chega com o firmware novo.", "The original firmware does not have this option. It comes with the custom firmware."),

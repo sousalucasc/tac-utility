@@ -93,6 +93,8 @@ One color for every key, with brightness. The keyboard follows as you drag, and 
 | Remapping, with the Fn layer | ✅ | ✅ |
 | Live key depth | ✅ | ✅ |
 | Guided calibration | ✅ | One press per key |
+| Auto calibration, learned as you type | ❌ | ✅ |
+| Reading that follows a fast finger | – | ✅ |
 | Bottom deadzone | Slow presses only | **At any speed** |
 | Continuous Rapid Trigger | ❌ | ✅ |
 | A different switch per key, with spacers | ❌ | ✅ |
@@ -111,17 +113,27 @@ Rapid Trigger only looks at **distance**. Direct Trigger also looks at **how fas
 | | Rapid Trigger | Direct Trigger |
 |---|---|---|
 | Reacts to | A fixed distance | Distance and finger speed |
-| Noise filter | Always the same | Gets lighter while the key moves |
 | Lowest sensitivity | 0.10 mm | 0.05 mm |
 | Double taps | – | The threshold rises after each tap, for about 8 ms |
 
-On a **simulated** keyboard, it released a key 2 to 3 ms earlier than Rapid Trigger. This has not been measured on a real keyboard yet.
+Since firmware 2.0, every key uses the light filter that used to be only for Direct Trigger, so the gap between the two is small.
 
 **To try it:** turn it on under **Settings > General settings > Experimental**, then enable it for the keys you want on the **Rapid Trigger** screen. Every press is still one press: it never adds or predicts a tap.
 
 <div align="center">
 <img src="imagens/rapid.png" width="820" alt="Rapid Trigger screen, with Continuous RT and Direct Trigger turned on for B, N and M">
 </div>
+
+## Speed
+
+Firmware 2.0 smooths the sensors less when your finger is fast, and reads the row with your Rapid Trigger keys more often. How far the reading lags behind the finger, measured on one real keyboard:
+
+| | Before | Firmware 2.0 |
+|---|:---:|:---:|
+| Row with Rapid Trigger or Direct Trigger keys | 3.9 ms | **0.6 ms** |
+| Other row measured | 3.9 ms | **0.9 ms** |
+
+There is nothing to turn on: the keyboard picks the row by itself.
 
 ## Get started
 
@@ -200,7 +212,7 @@ Already on the custom firmware? Updating keeps your settings, profiles and calib
 
 - **One program at a time.** Another program talking to the keyboard can mix up the replies.
 - **Millimeters are estimates.** The switch curves were not measured with instruments, and for 11 models even the travel is assumed.
-- **Changed a switch or a spacer?** Calibrate those keys again. Until then, their depth is wrong.
+- **Changed a switch or a spacer?** Calibrate those keys again, or turn on **Auto calibration** under **Settings > Calibration** and keep typing: it may take about 40 full presses per key. Until then, their depth is wrong.
 - **Very shallow actuation:** on the custom firmware, anything below about 0.2 mm registers around that point because of the noise filter. At those values, a light touch counts as a press.
 - **SmartScreen:** the executable is not signed, so Windows may warn you. Only download it from the [releases page](https://github.com/sousalucasc/tac-utility/releases) and check the SHA-256.
 - **Coming from TAC75 Config?** It is the same app with a new name. TEC moves your profiles and backups to its own folder the first time it opens.

@@ -24,7 +24,7 @@ const SPLIT_HELP: &str = "Usa uma sensibilidade para apertar e outra para soltar
 const EXPERIMENTAL_HELP: &str =
     "Ainda em teste. Ao desligar, as teclas deste perfil que usam o Direct Trigger voltam ao Rapid Trigger.";
 const DIRECT_HELP: &str =
-    "Usa um filtro mais leve e mede o ruído de cada tecla. A sensibilidade pode descer até 0,05 mm.";
+    "Reage à velocidade do dedo e mede o ruído de cada tecla. A sensibilidade pode descer até 0,05 mm.";
 const DEADZONE_HELP: &str = "Faixas no começo e no fim do curso em que pequenos movimentos são ignorados.";
 
 fn row() -> Div {
