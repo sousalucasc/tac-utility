@@ -205,6 +205,7 @@ typedef enum {
   SP_BOOT = 0xD4,
   SP_WIN_LOCK = 0xD5,
   SP_LIGHT_TOGGLE = 0xD6,
+  SP_TYPING = 0xD7,
 
   XXXXXXX = KC_NO,
   _______ = KC_TRANSPARENT,

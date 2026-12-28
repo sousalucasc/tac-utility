@@ -40,7 +40,8 @@ static uint8_t restore;
 static uint8_t host_state;
 
 static uint8_t current[3];
-// Os três LEDs brancos, um bit cada: Caps Lock, Scroll Lock e trava do Windows
+// Os três LEDs brancos, um bit cada: Caps Lock, modo digitação e trava do
+// Windows. O segundo é o Scroll Lock da Akko.
 static uint8_t indicators;
 // Próximo LED a preparar. `LEDS_COUNT` quando não há envio em andamento.
 static uint8_t next_led;
@@ -139,7 +140,7 @@ void light_task(void) {
   uint8_t wanted = 0;
   if (!dark) {
     wanted |= host_state & KEYBOARD_LED_CAPSLOCK ? 1 : 0;
-    wanted |= host_state & KEYBOARD_LED_SCROLLLOCK ? 2 : 0;
+    wanted |= layout_is_typing() ? 2 : 0;
     wanted |= layout_win_locked() ? 4 : 0;
   }
   const bool fading = light_fade(dark);

@@ -68,7 +68,7 @@ static uint16_t matrix_bottom_out_value(uint8_t key, uint16_t rest_value) {
 uint16_t matrix_raw_reading(uint8_t key) { return matrix_analog_read(key); }
 
 // Leitura leve de cada tecla: segue o dedo rápido sem atraso
-static direct_t directs[NUM_KEYS];
+static reader_t readers[NUM_KEYS];
 // Última leitura processada de cada linha
 static uint8_t row_seen[ANALOG_ROWS];
 static uint8_t priority_row = ANALOG_NO_ROW;
@@ -80,6 +80,14 @@ static bool pressed_changed;
 
 // Bitmap for tracking which keys have Rapid Trigger disabled
 static bitmap_t rapid_trigger_disabled[] = MAKE_BITMAP(NUM_KEYS);
+
+// Menor atuação, no modo digitação, de uma tecla que usa o Rapid Trigger. Sem ele,
+// um ponto raso acionaria com o dedo só apoiado. É a atuação de fábrica.
+#define TYPING_ACTUATION 1600
+
+static bool typing;
+
+void matrix_set_typing(bool on) { typing = on; }
 
 void matrix_load_bottoms(void) {
   memcpy(bottom_spans, eeconfig->bottom_out_threshold, sizeof(bottom_spans));
@@ -112,7 +120,7 @@ void matrix_recalibrate(bool reset_bottom_out_threshold) {
     key_matrix[i].moving = false;
     key_matrix[i].trigger = (trigger_state_t){0};
     key_matrix[i].is_pressed = false;
-    directs[i].started = false;
+    readers[i].started = false;
     settled[i] = false;
   }
   pressed_changed = true;
@@ -413,7 +421,7 @@ static const trigger_config_t *matrix_config(const actuation_t *actuation) {
 
 bool matrix_actuation_valid(const actuation_t *actuation) {
   // Os bytes são conferidos antes de serem lidos como `bool`.
-  if (actuation->switch_type >= SWITCH_COUNT || actuation->rapid_trigger >= TRIGGER_COUNT ||
+  if (actuation->switch_type >= SWITCH_COUNT || actuation->rapid_trigger > 2 ||
       actuation->continuous > 1 || matrix_spacer(actuation) != actuation->spacer)
     return false;
   // Cópia: no pacote do USB, o endereço pode ser ímpar.
@@ -504,7 +512,7 @@ static void matrix_gate(int32_t common) {
     if (offset > NOISE_GATE_ON || (uint16_t)(now - near_tick[i]) > NOISE_GATE_HOLD)
       key->moving = true;
     else if (offset <= NOISE_GATE_OFF &&
-             directs[i].last[1] <= key->adc_rest_value + NOISE_GATE_NEAR)
+             readers[i].last[1] <= key->adc_rest_value + NOISE_GATE_NEAR)
       // A leitura leve também precisa concordar: a filtrada chega depois dela.
       key->moving = false;
   }
@@ -608,18 +616,17 @@ static void matrix_save_learned(void) {
 // Até este ponto de atuação, em micrômetros, a tecla conta mais na escolha
 #define PRIORITY_SHALLOW 500
 
-// Escolhe a linha lida mais vezes: a que tem mais teclas em Direct Trigger e, sem
-// nenhuma, em Rapid Trigger. Uma linha por milissegundo.
+// Escolhe a linha lida mais vezes: a que tem mais teclas em Rapid Trigger. Uma
+// linha por milissegundo.
 static void matrix_choose_priority(void) {
   static uint8_t row, best_row = ANALOG_NO_ROW;
   static uint16_t best;
   const actuation_t *const map = &CURRENT_PROFILE.actuation_map[row * ADC_NUM_MUX_INPUTS];
   uint16_t score = 0;
   for (uint32_t k = 0; k < ADC_NUM_MUX_INPUTS; k++) {
-    sensitive[(uint32_t)row * ADC_NUM_MUX_INPUTS + k] = map[k].rapid_trigger != TRIGGER_FIXED;
-    if (map[k].rapid_trigger == TRIGGER_DIRECT)
-      score += 100;
-    else if (map[k].rapid_trigger == TRIGGER_RAPID)
+    const bool rapid = map[k].rapid_trigger && !typing;
+    sensitive[(uint32_t)row * ADC_NUM_MUX_INPUTS + k] = rapid;
+    if (rapid)
       score += map[k].actuation <= PRIORITY_SHALLOW ? 2 : 1;
   }
   if (score > best) {
@@ -656,13 +663,12 @@ static void matrix_scan_row(uint8_t row, int32_t common) {
   const int32_t noise = matrix_row_noise(
       first, readings, precise ? ADC_NUM_MUX_INPUTS : ROW_ENOUGH_KEYS, common);
   const bool unsure = rest_starting || rest_resettling || supply_changing;
-  const bool quick = row == priority_row;
   const actuation_t *const actuation_map = CURRENT_PROFILE.actuation_map;
 
   for (uint32_t k = 0; k < ADC_NUM_MUX_INPUTS; k++) {
     const uint32_t i = first + k;
     key_state_t *const key = &key_matrix[i];
-    direct_t *const direct = &directs[i];
+    reader_t *const reader = &readers[i];
     const uint16_t reading = (uint16_t)M_MAX(0, (int32_t)key->adc_filtered - common);
     const uint16_t raw = (uint16_t)M_MAX(0, (int32_t)readings[k] - noise);
     const uint16_t rest = key->adc_rest_value;
@@ -670,15 +676,14 @@ static void matrix_scan_row(uint8_t row, int32_t common) {
     // Com o repouso em dúvida, só a leitura filtrada serve.
     const bool doubtful = unsure || rest_track[i].doubt;
     uint16_t fast = reading;
-    direct->quick = quick;
     if (doubtful) {
-      direct_restart(direct, reading);
+      reader_restart(reader, reading);
     } else if (settled[i] && !key->moving && !sensitive[i] && raw <= rest + NOISE_GATE_NEAR) {
       // Tecla comum, solta: basta lembrar a leitura.
-      direct_restart(direct, raw);
+      reader_restart(reader, raw);
       continue;
     } else {
-      fast = direct_filter(direct, raw, !key->moving);
+      fast = reader_filter(reader, raw, !key->moving);
     }
     if (fast > rest + NOISE_GATE_ON)
       key->moving = true;
@@ -688,7 +693,7 @@ static void matrix_scan_row(uint8_t row, int32_t common) {
         continue;
       // A volta anterior já zerou tudo: daqui em diante, nada muda.
       settled[i] = key->depth == 0 && key->distance == 0 && !key->is_pressed &&
-                   key_is_idle(&key->trigger) && direct_is_settled(direct);
+                   key_is_idle(&key->trigger);
       if (settled[i])
         continue;
     }
@@ -702,9 +707,14 @@ static void matrix_scan_row(uint8_t row, int32_t common) {
     const key_calibration_t calibration = {rest, matrix_bottom(actuation, key)};
     const trigger_config_t *config = matrix_config(actuation);
     trigger_config_t fixed;
-    if (bitmap_get(rapid_trigger_disabled, (uint8_t)i)) {
+    if (config->rapid_trigger && (typing || bitmap_get(rapid_trigger_disabled, (uint8_t)i))) {
       fixed = *config;
       fixed.rapid_trigger = false;
+      if (typing) {
+        const int32_t deepest = (int32_t)travel - config->bottom_deadzone - REST_GAP;
+        const int32_t point = M_MIN(deepest, TYPING_ACTUATION);
+        fixed.actuation = (uint16_t)M_MAX((int32_t)config->actuation, point);
+      }
       config = &fixed;
     }
 
@@ -714,17 +724,10 @@ static void matrix_scan_row(uint8_t row, int32_t common) {
     uint16_t margin = 0;
     if (config->rapid_trigger) {
       const uint16_t noisy = key_depth(curve, sw, spacer, calibration,
-                                       (uint16_t)(fast + direct_margin(direct)));
+                                       (uint16_t)(fast + reader_margin(reader)));
       margin = noisy > depth ? (uint16_t)(noisy - depth) : 0;
     }
-    if (config->rapid_trigger == TRIGGER_DIRECT) {
-      key_update_direct(&key->trigger, direct, config, depth, travel, margin);
-    } else {
-      // O rastro e a espera são só do Direct Trigger.
-      direct->trail = 0;
-      direct->mask = 0;
-      key_update_light(&key->trigger, config, depth, travel, margin);
-    }
+    key_update_light(&key->trigger, config, depth, travel, margin);
 
     // O valor mostrado só muda quando a tecla anda mais que o ruído. O acionamento
     // usa a leitura completa.

@@ -79,7 +79,8 @@ typedef enum {
 // Number of per-profile staged protocol data bytes that fit in a single raw HID
 // packet after the command header fields.
 #define COMMAND_SET_STAGED_PROFILE_BYTES_PER_PACKET 59
-#define COMMAND_GET_STAGED_PROFILE_BYTES_PER_PACKET 62
+// O último byte da resposta diz a posição dela.
+#define COMMAND_GET_STAGED_PROFILE_BYTES_PER_PACKET 61
 
 typedef struct __attribute__((packed)) {
   uint8_t offset;

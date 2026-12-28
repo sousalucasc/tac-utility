@@ -22,11 +22,16 @@
 #include "layout.h"
 #include "matrix.h"
 
+// Quanto a primeira tecla do par precisa passar da última, em 1/255 do curso,
+// para voltar a valer. Sem isto, o ruído trocaria as duas sem parar.
+#define NULL_BIND_MARGIN 6
+
 static advanced_key_state_t ak_states[NUM_ADVANCED_KEYS];
 
 static void advanced_key_null_bind_reset_state(ak_state_null_bind_t *state) {
   state->is_pressed[0] = state->is_pressed[1] = false;
   state->keycodes[0] = state->keycodes[1] = KC_NO;
+  state->last = 0;
 }
 
 static void advanced_key_null_bind(const advanced_key_event_t *event) {
@@ -40,10 +45,15 @@ static void advanced_key_null_bind(const advanced_key_event_t *event) {
   };
   const uint8_t index = event->key == keys[0] ? 0 : 1;
 
+  if (event->key != keys[index])
+    // O par mudou com a tecla apertada.
+    return;
+
   // Update the active keycodes
   switch (event->type) {
   case AK_EVENT_TYPE_PRESS:
     state->keycodes[index] = event->keycode;
+    state->last = index;
     break;
 
   case AK_EVENT_TYPE_RELEASE:
@@ -75,9 +85,12 @@ static void advanced_key_null_bind(const advanced_key_event_t *event) {
       // Always compare the distance, regardless of the event type. If there is
       // a tie between the travel distances, the last pressed key is
       // prioritized.
-      is_pressed[index] = key_matrix[keys[index]].distance >=
-                          key_matrix[keys[index ^ 1]].distance;
-      is_pressed[index ^ 1] = !is_pressed[index];
+      const uint8_t last = state->last, first = last ^ 1;
+      const int32_t ahead = (int32_t)key_matrix[keys[first]].distance -
+                            (int32_t)key_matrix[keys[last]].distance;
+      is_pressed[first] =
+          ahead > (state->is_pressed[first] ? 0 : NULL_BIND_MARGIN);
+      is_pressed[last] = !is_pressed[first];
     } else if (event->type == AK_EVENT_TYPE_PRESS) {
       // Other behaviors only require comparison on press events.
       is_pressed[index] =
@@ -382,6 +395,15 @@ void advanced_key_clear(void) {
     advanced_key_state_t *state = &ak_states[i];
 
     switch (ak->type) {
+    case AK_TYPE_NULL_BIND:
+      // Sem isto, a tecla apertada ficaria presa no computador.
+      if (state->null_bind.is_pressed[0])
+        layout_unregister(ak->key, state->null_bind.keycodes[0]);
+      if (state->null_bind.is_pressed[1])
+        layout_unregister(ak->null_bind.secondary_key,
+                          state->null_bind.keycodes[1]);
+      break;
+
     case AK_TYPE_TAP_HOLD:
       if (state->tap_hold.stage == TAP_HOLD_STAGE_HOLD)
         layout_unregister(ak->key, ak->tap_hold.hold_keycode);

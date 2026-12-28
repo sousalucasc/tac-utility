@@ -27,6 +27,8 @@ typedef struct {
   bool is_pressed[2];
   // Active keycodes of the primary and secondary keys
   uint8_t keycodes[2];
+  // Qual das duas foi apertada por último
+  uint8_t last;
 } ak_state_null_bind_t;
 
 //--------------------------------------------------------------------+

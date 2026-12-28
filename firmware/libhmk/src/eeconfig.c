@@ -80,6 +80,17 @@ static void eeconfig_add_shortcut(uint8_t key_code, uint8_t fn_code) {
 }
 
 /**
+ * @brief Add the typing mode shortcut to the settings of an older version
+ */
+static void eeconfig_add_typing(void) {
+  if (eeconfig->typing_mark == EECONFIG_TYPING_MARK)
+    return;
+  const uint8_t mark = EECONFIG_TYPING_MARK;
+  eeconfig_add_shortcut(KC_RIGHT_CTRL, SP_TYPING);
+  EECONFIG_WRITE(typing_mark, &mark);
+}
+
+/**
  * @brief Add what versions 1.08 and 1.09 brought to the settings of an older one
  *
  * A marca de cada versão é gravada por último: uma queda de energia no meio só
@@ -106,10 +117,12 @@ void eeconfig_init(void) {
 
   eeconfig = (const eeconfig_t *)wl_cache;
   // Nenhuma versão antiga deste formato existe em teclados TAC75.
-  if (!eeconfig_is_latest_version())
+  if (!eeconfig_is_latest_version()) {
     eeconfig_reset();
-  else
+  } else {
     eeconfig_add_light();
+    eeconfig_add_typing();
+  }
 }
 
 // Helper macro for writing rvalue
@@ -179,6 +192,7 @@ bool eeconfig_reset(void) {
     status &= eeconfig_write_default_profile(i);
   status &= eeconfig_reset_light();
   EECONFIG_WRITE_LOCAL(light.restore, DEFAULT_BRIGHTNESS);
+  EECONFIG_WRITE_LOCAL(typing_mark, EECONFIG_TYPING_MARK);
   EECONFIG_WRITE_LOCAL(magic_end, EECONFIG_MAGIC_END);
 
   return status;

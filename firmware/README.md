@@ -1,6 +1,6 @@
 # Firmware do TAC75 HE
 
-**Em uso em um TAC75 HE desde 24/12/2026**, gravado pelo USB, sem abrir o teclado. Só esse teclado foi testado. A versão atual é a 2.0, a que está em uso. O ganho do Direct Trigger só foi medido no teclado virtual. Espaçadores só foram testados no teclado virtual.
+**Em uso em um TAC75 HE desde 24/12/2026**, gravado pelo USB, sem abrir o teclado. Só esse teclado foi testado. A versão atual é a 2.20. O SOCD e o modo digitação só foram testados no teclado virtual. Espaçadores só foram testados no teclado virtual.
 
 | Pasta | Conteúdo |
 |---|---|
@@ -18,14 +18,16 @@
 - **Ruído**: o repouso acompanha a leitura depois que o USB liga, o ruído comum a todas as teclas é descontado, e uma tecla só sai do zero acima de 12 unidades (24 até a 1.04). Por isso, atuação abaixo de uns 0,2 mm aciona por volta desse ponto. Tecla apertada mexe na leitura das vizinhas, e o repouso delas não muda por causa disso.
 - **Folga no ponto de atuação.** A tecla aciona no ponto escolhido e só solta 0,1 mm acima dele, ou metade do ponto, se for menor. Até a 1.10 era o mesmo ponto para os dois, e um dedo tremendo ali virava vários toques.
 - **Leitura leve em todas as teclas.** Quanto mais o dedo se afasta da última leitura, menos ela é suavizada. O filtro anterior andava 3,9 ms atrás do dedo, medido no teclado em 14 teclas; a leitura leve anda 0,9 ms, e 0,6 ms na linha prioritária. O filtro anterior continua só para o repouso, a calibração e a decisão de que a tecla saiu do lugar. O Rapid Trigger nunca reage a menos que 4 vezes o ruído da tecla.
-- **Linha prioritária.** A linha com mais teclas em Direct Trigger ou, sem nenhuma, em Rapid Trigger é lida a cada 3 leituras, uns 0,09 ms. As outras ficam em uns 0,23 ms. Sem nenhuma das duas, todas são lidas por igual. No teclado, o ruído dela é igual ao da linha de cima.
-- **Direct Trigger**, por tecla e desligado de fábrica. É um Rapid Trigger com filtro que acompanha o dedo e sensibilidade que cai quanto mais rápido ele se move. Mede o ruído de cada tecla solta e nunca reage a menos que 4 vezes ele. Depois de cada toque, o limiar sobe e volta em uns 8 ms, para não contar um repique.
+- **Linha prioritária.** A linha com mais teclas em Rapid Trigger é lida a cada 3 leituras, uns 0,09 ms. As outras ficam em uns 0,23 ms. Sem nenhuma, todas são lidas por igual. No teclado, o ruído dela é igual ao da linha de cima.
+- **Sensibilidade até 0,05 mm.** O Rapid Trigger nunca reage a menos que 4 vezes o ruído da tecla, no mínimo 8 unidades. Isso dá 0,05 mm da metade do curso para baixo, e até 0,14 mm perto do topo. Com uma trava menor, os treinos gravados mostraram toques falsos. O Direct Trigger, da 1.06 à 2.10, saiu: a leitura leve em todas as teclas tomou o lugar dele. Tecla gravada nele vale como Rapid Trigger.
 - **Calibração com um aperto** por tecla. Aperto raso, abaixo de 3/4 do fundo conhecido, não conta.
 - **4 perfis e camada Fn**, com as 83 teclas já no mapa.
+- **SOCD.** A base já tinha os pares. Trocar o perfil ou o par solta a tecla que estava no computador, que antes ficava presa. Na regra da mais funda, a primeira tecla só volta a valer com uns 2% do curso de vantagem, para o ruído não trocar as duas sem parar.
 - **Trava contra firmware travado** (`guard.c`), explicada abaixo.
 - **Luz de uma cor**, com brilho, desligada de fábrica. Fn + L liga e desliga (`light.c`, `leds.c`). A troca é gradual, e nada é enviado aos LEDs com uma tecla em movimento, a não ser que a cor ou um LED branco mude. No máximo, usa a mesma mistura de branco da Akko. Com o computador dormindo, os LEDs ficam sem energia.
 - **O repouso acompanha a energia dos LEDs.** Medido no teclado com branco: a luz sobe a leitura de todas as teclas juntas, 34 unidades a 10%, 110 a 50% e 200 a 100%, sem aumentar o ruído. Enquanto a luz muda, ou se mais da metade das teclas sair do lugar de uma vez, a mediana vai inteira para o repouso, e só um aperto de verdade é enviado.
-- **Três LEDs brancos:** Caps Lock, Scroll Lock e trava da tecla Windows, em Fn + Win.
+- **Modo digitação**, em Fn + Ctrl direito. Ignora o Rapid Trigger e o SOCD em qualquer perfil, sem mudar os ajustes. Tecla com Rapid Trigger aciona em 1,6 mm, ou no ponto dela se for mais fundo. Não fica salvo: o teclado liga com ele desligado.
+- **Três LEDs brancos:** Caps Lock, modo digitação, no lugar do Scroll Lock, e trava da tecla Windows, em Fn + Win.
 - **Comandos novos**, de 64 a 74: atualização, aprovação, calibração, profundidade em µm, troca de perfil, sensores sem filtro e luz. O `hmkconf` não serve para este firmware: o formato dos ajustes mudou.
 
 **O que ele não tem:** efeitos de luz, troca WASD e roda do mouse no teclado.

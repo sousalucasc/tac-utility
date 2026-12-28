@@ -29,6 +29,8 @@
 #define EECONFIG_MAGIC_END 0x0A4B4D48
 // Identifica a luz gravada
 #define EECONFIG_LIGHT_MARK 0x4C
+// O atalho do modo digitação já foi posto nos perfis
+#define EECONFIG_TYPING_MARK 0x54
 
 // Keyboard calibration configuration
 typedef struct __attribute__((packed)) {
@@ -121,6 +123,9 @@ typedef struct __attribute__((packed)) {
     // Desde a 1.09: brilho ao ligar de novo. Acima de 100, nunca foi gravado.
     uint8_t restore;
   } light;
+
+  // Desde a 2.2: `EECONFIG_TYPING_MARK`
+  uint8_t typing_mark;
 } eeconfig_t;
 
 _Static_assert(

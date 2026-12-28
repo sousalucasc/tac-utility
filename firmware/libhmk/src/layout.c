@@ -116,6 +116,19 @@ static bool win_locked;
 
 bool layout_win_locked(void) { return win_locked; }
 
+// Modo digitação
+static bool typing;
+
+bool layout_is_typing(void) { return typing; }
+
+static void layout_toggle_typing(void) {
+  // Solta o que os pares de SOCD mantinham, antes de eles mudarem.
+  advanced_key_clear();
+  typing = !typing;
+  matrix_set_typing(typing);
+  layout_load_advanced_keys();
+}
+
 void layout_init(void) { layout_load_advanced_keys(); }
 
 void layout_load_advanced_keys(void) {
@@ -126,7 +139,7 @@ void layout_load_advanced_keys(void) {
     const advanced_key_t *ak = &CURRENT_PROFILE.advanced_keys[i];
 
     if (ak->type == AK_TYPE_NONE || ak->layer >= NUM_LAYERS ||
-        ak->key >= NUM_KEYS)
+        ak->key >= NUM_KEYS || (typing && ak->type == AK_TYPE_NULL_BIND))
       continue;
 
     advanced_key_indices[ak->layer][ak->key] = i + 1;
@@ -306,6 +319,10 @@ void layout_register(uint8_t key, uint8_t keycode) {
 
   case SP_WIN_LOCK:
     win_locked = !win_locked;
+    break;
+
+  case SP_TYPING:
+    layout_toggle_typing();
     break;
 
   case SP_LIGHT_TOGGLE:

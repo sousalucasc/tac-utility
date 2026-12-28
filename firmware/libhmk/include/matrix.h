@@ -145,6 +145,10 @@ bool matrix_take_change(void);
  */
 void matrix_disable_rapid_trigger(uint8_t key, bool disable);
 
+// Modo digitação: nenhuma tecla usa o Rapid Trigger. Os ajustes salvos
+// não mudam.
+void matrix_set_typing(bool on);
+
 // Última leitura do sensor, sem filtro. Cresce ao apertar.
 uint16_t matrix_raw_reading(uint8_t key);
 

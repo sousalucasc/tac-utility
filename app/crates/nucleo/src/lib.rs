@@ -50,16 +50,9 @@ extern "C" {
     fn switch_depth(switch: *const c_void, spacer: u8, calibration: Calibration, reading: u16) -> u16;
     fn key_shown(config: *const Config, depth: u16, travel: u16) -> u16;
     fn key_update(state: *mut State, config: *const Config, depth: u16, travel: u16) -> bool;
-    fn direct_filter(direct: *mut Direct, reading: u16, resting: bool) -> u16;
-    fn direct_margin(direct: *const Direct) -> u16;
-    fn key_update_direct(
-        state: *mut State,
-        direct: *mut Direct,
-        config: *const Config,
-        depth: u16,
-        travel: u16,
-        margin: u16,
-    ) -> bool;
+    fn reader_filter(reader: *mut Reader, reading: u16, resting: bool) -> u16;
+    fn reader_margin(reader: *const Reader) -> u16;
+    fn key_update_light(state: *mut State, config: *const Config, depth: u16, travel: u16, margin: u16) -> bool;
     fn key_config_valid(config: *const Config, travel: u16) -> bool;
     fn bottom_start(b: *mut BottomCalibration, rest: u16, floor: u16, minimum: u16, noise: u16, hold: u16);
     fn bottom_feed(b: *mut BottomCalibration, reading: u16) -> bool;
@@ -88,28 +81,25 @@ impl Learn {
     }
 }
 
-/// Filtro e rastro do Direct Trigger.
+/// Leitura leve de uma tecla.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Direct {
+pub struct Reader {
     last: [u16; 2],
     value: u32,
-    trail: u32,
     noise: u16,
-    mask: u8,
     started: bool,
-    quick: bool,
 }
 
-impl Direct {
+impl Reader {
     pub fn filter(&mut self, reading: u16, resting: bool) -> u16 {
         // SAFETY: referência válida, com o mesmo formato da struct em C.
-        unsafe { direct_filter(self, reading, resting) }
+        unsafe { reader_filter(self, reading, resting) }
     }
 
     pub fn margin(&self) -> u16 {
         // SAFETY: referência válida; a função só lê.
-        unsafe { direct_margin(self) }
+        unsafe { reader_margin(self) }
     }
 }
 
@@ -158,16 +148,10 @@ impl State {
         unsafe { key_update(self, config, depth, travel) }
     }
 
-    pub fn update_direct(
-        &mut self,
-        direct: &mut Direct,
-        config: &Config,
-        depth: u16,
-        travel: u16,
-        margin: u16,
-    ) -> bool {
+    /// Com a leitura leve: nunca reage a menos que `margin`.
+    pub fn update_light(&mut self, config: &Config, depth: u16, travel: u16, margin: u16) -> bool {
         // SAFETY: idem.
-        unsafe { key_update_direct(self, direct, config, depth, travel, margin) }
+        unsafe { key_update_light(self, config, depth, travel, margin) }
     }
 }
 

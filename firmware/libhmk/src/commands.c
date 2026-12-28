@@ -540,13 +540,16 @@ static void command_process(void) {
   }
 
   // Diz a que posição a resposta se refere. Sem isto, dois programas abertos ao
-  // mesmo tempo trocam as respostas um do outro. Estas três deixam o fim livre.
+  // mesmo tempo trocam as respostas um do outro. Estas deixam o fim livre.
   if (in->command_id == COMMAND_DEPTHS || in->command_id == COMMAND_RAW_READINGS)
     out_buf[RAW_HID_EP_SIZE - 1] = in->analog_info.offset;
   else if (in->command_id == COMMAND_GET_ACTUATION_MAP)
     out_buf[RAW_HID_EP_SIZE - 1] = in->actuation_map.offset;
   else if (in->command_id == COMMAND_GET_KEYMAP)
     out_buf[RAW_HID_EP_SIZE - 1] = in->keymap.offset;
+  else if (in->command_id == COMMAND_GET_ADVANCED_KEYS ||
+           in->command_id == COMMAND_GET_MACROS)
+    out_buf[RAW_HID_EP_SIZE - 1] = (uint8_t)in->staged_profile.offset;
 
   // Echo the command ID back to the host if successful
   out->command_id = success ? in->command_id : COMMAND_UNKNOWN;

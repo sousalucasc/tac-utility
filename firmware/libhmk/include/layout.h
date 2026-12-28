@@ -46,6 +46,16 @@ void layout_load_advanced_keys(void);
 void layout_task(void);
 
 /**
+ * @brief Check whether the typing mode is on
+ *
+ * Ligado por `SP_TYPING`: sem Rapid Trigger e sem SOCD, em qualquer perfil. O
+ * teclado sempre liga com ele desligado.
+ *
+ * @return true if it is
+ */
+bool layout_is_typing(void);
+
+/**
  * @brief Check whether the Windows keys are blocked by `SP_WIN_LOCK`
  *
  * @return true if they are blocked
