@@ -60,7 +60,7 @@ typedef struct {
   uint16_t adc_filtered;
   // ADC value when the key is fully released
   uint16_t adc_rest_value;
-  // ADC value when the key is fully pressed. Só a calibração guiada muda.
+  // ADC value when the key is fully pressed. Nunca muda durante um aperto.
   uint16_t adc_bottom_out_value;
 
   // Profundidade em micrômetros. Dentro da folga do fundo, o curso inteiro.
@@ -149,6 +149,8 @@ uint8_t matrix_calibration_presses(uint8_t key);
 // Salva as teclas com apertos suficientes. As outras mantêm o fundo anterior.
 bool matrix_calibration_finish(void);
 void matrix_calibration_cancel(void);
+// Volta aos fundos salvos.
+void matrix_load_bottoms(void);
 
 // Diz se a configuração pode ser salva.
 bool matrix_actuation_valid(const actuation_t *actuation);

@@ -263,6 +263,52 @@ fn aperto_pela_metade_nao_vira_fundo() {
     assert!((2600..2606).contains(&b.result().unwrap()));
 }
 
+/// Aperta até `at`, com a batida passando do ponto, segura e solta.
+fn tap(learn: &mut Learn, at: u16, span: u16) -> Option<u16> {
+    let way = (0..at).step_by(80).chain([at + 60, at + 30]).chain((0..60).map(|i| at + i % 4));
+    way.for_each(|offset| assert_eq!(learn.feed(offset, false, span, 500), None, "nunca muda durante o aperto"));
+    (0..at).rev().step_by(80).for_each(|offset| assert_eq!(learn.feed(offset, false, span, 500), None));
+    learn.feed(0, true, span, 500)
+}
+
+/// Apertos até o fundo `real`, com força diferente em cada um, até aprender.
+fn taps(real: u16, span: u16) -> Option<(u32, u16)> {
+    let mut learn = Learn::default();
+    (1..200).find_map(|n| tap(&mut learn, real - 12 + (n * 7 % 25) as u16, span).map(|found| (n, found)))
+}
+
+#[test]
+fn fundo_se_ajusta_com_o_uso() {
+    assert_eq!(taps(750, 750), None, "o certo fica como está");
+    for span in [600, 700, 800, 950] {
+        let (n, found) = taps(750, span).unwrap();
+        assert!((735..765).contains(&found), "de {span} para {found}");
+        assert!(n <= 40, "{span}: {n} apertos");
+    }
+    assert!(taps(750, 600).unwrap().0 < taps(750, 950).unwrap().0, "raso demais é corrigido antes");
+}
+
+#[test]
+fn meio_aperto_nao_vira_fundo_aprendido() {
+    let mut learn = Learn::default();
+    // Digitação leve: para cada vez em um lugar, e às vezes vai até o fim.
+    for n in 0..3000u32 {
+        let at = 520 + (n.wrapping_mul(2654435761) >> 16) % 200;
+        assert_eq!(tap(&mut learn, if n % 9 == 0 { 750 } else { at as u16 }, 750), None, "aperto {n}");
+    }
+    // Raso demais para ser um fundo.
+    let mut learn = Learn::default();
+    assert!((0..200).all(|_| tap(&mut learn, 400, 750).is_none()));
+    // Toque que não para no fundo não conta.
+    let mut learn = Learn::default();
+    for _ in 0..200 {
+        for offset in (0..900).step_by(60).chain((0..900).rev().step_by(60)) {
+            assert_eq!(learn.feed(offset, false, 750, 500), None);
+        }
+        assert_eq!(learn.feed(0, true, 750, 500), None);
+    }
+}
+
 /// Uma tecla no Direct Trigger, que já mediu o próprio ruído parada.
 struct Finger {
     state: State,

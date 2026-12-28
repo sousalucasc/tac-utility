@@ -45,9 +45,20 @@ static inline uint16_t matrix_filter(uint8_t key) {
   return (uint16_t)(*filter >> MATRIX_EMA_ALPHA_EXPONENT);
 }
 
-// Fundo da calibração guiada ou, sem ela, o valor típico da placa.
+// Fundos em uso, contados do repouso. Os aprendidos só são salvos depois.
+static uint16_t bottom_spans[NUM_KEYS];
+static learn_t learns[NUM_KEYS];
+// Teclas fora do repouso nesta varredura
+static uint8_t moving_keys[NUM_KEYS];
+static uint8_t moving_count;
+// Teclas com um aperto em andamento, para aprender ao soltar
+static uint8_t open_keys[NUM_KEYS];
+static uint8_t open_count;
+static bool is_open[NUM_KEYS];
+
+// Fundo medido ou, sem ele, o valor típico da placa.
 static uint16_t matrix_bottom_out_value(uint8_t key, uint16_t rest_value) {
-  const uint16_t measured = eeconfig->bottom_out_threshold[key];
+  const uint16_t measured = bottom_spans[key];
   return (uint16_t)M_MIN(
       rest_value + (measured ? measured
                              : eeconfig->calibration.initial_bottom_out_threshold),
@@ -63,6 +74,16 @@ static uint8_t direct_seen[NUM_KEYS];
 // Bitmap for tracking which keys have Rapid Trigger disabled
 static bitmap_t rapid_trigger_disabled[] = MAKE_BITMAP(NUM_KEYS);
 
+void matrix_load_bottoms(void) {
+  memcpy(bottom_spans, eeconfig->bottom_out_threshold, sizeof(bottom_spans));
+  memset(learns, 0, sizeof(learns));
+  memset(is_open, 0, sizeof(is_open));
+  open_count = 0;
+  for (uint32_t i = 0; i < NUM_KEYS; i++)
+    key_matrix[i].adc_bottom_out_value =
+        matrix_bottom_out_value((uint8_t)i, key_matrix[i].adc_rest_value);
+}
+
 void matrix_init(void) { matrix_recalibrate(false); }
 
 void matrix_recalibrate(bool reset_bottom_out_threshold) {
@@ -70,6 +91,7 @@ void matrix_recalibrate(bool reset_bottom_out_threshold) {
     uint16_t bottom_out_threshold[NUM_KEYS] = {0};
     EECONFIG_WRITE(bottom_out_threshold, bottom_out_threshold);
   }
+  matrix_load_bottoms();
 
   for (uint32_t i = 0; i < NUM_KEYS; i++) {
     key_matrix[i].adc_filtered = eeconfig->calibration.initial_rest_value;
@@ -343,9 +365,7 @@ bool matrix_calibration_finish(void) {
         bottom ? (uint16_t)(bottom - bottoms[i].rest) : eeconfig->bottom_out_threshold[i];
   }
   const bool success = EECONFIG_WRITE(bottom_out_threshold, bottom_out_threshold);
-  for (uint32_t i = 0; i < NUM_KEYS; i++)
-    key_matrix[i].adc_bottom_out_value =
-        matrix_bottom_out_value((uint8_t)i, key_matrix[i].adc_rest_value);
+  matrix_load_bottoms();
   return success;
 }
 
@@ -433,27 +453,27 @@ static int32_t matrix_common_noise(void) {
   any_moving = false;
   int32_t sum = 0;
   int32_t count = 0;
-  int32_t moving = 0;
   int32_t still = 0;
+  moving_count = 0;
   for (uint32_t i = 0; i < NUM_KEYS; i++) {
     const key_state_t *key = &key_matrix[i];
     if (key->adc_filtered >= EMPTY_READING)
       continue;
     const int32_t offset = (int32_t)key->adc_filtered - key->adc_rest_value;
-    if (key->moving)
-      moving++;
-    else
-      still++;
-    if (key->moving)
+    if (key->moving) {
       any_moving = true;
-    else if (offset >= -2 * COMMON_MAX && offset <= 2 * COMMON_MAX) {
+      moving_keys[moving_count++] = (uint8_t)i;
+      continue;
+    }
+    still++;
+    if (offset >= -2 * COMMON_MAX && offset <= 2 * COMMON_MAX) {
       sum += offset;
       count++;
     }
   }
   // Mais da metade das teclas saindo do lugar juntas é a energia, mesmo que
   // ninguém tenha avisado.
-  if (moving > still)
+  if (moving_count > still)
     matrix_supply_change();
   if (supply_changing)
     return matrix_median_offset();
@@ -509,6 +529,69 @@ static uint16_t matrix_bottom(const actuation_t *actuation, const key_state_t *k
   if (key->adc_bottom_out_value >= key->adc_rest_value + matrix_span(actuation, MIN_SPAN))
     return key->adc_bottom_out_value;
   return (uint16_t)(key->adc_rest_value + eeconfig->calibration.initial_bottom_out_threshold);
+}
+
+// Sem nenhuma tecla em uso por este tempo, em ms, o que foi aprendido é salvo.
+// Gravar pode parar o teclado por um instante.
+#define LEARN_SAVE 30000
+
+static bool learn_unsaved;
+static uint32_t learn_tick;
+
+static void matrix_learn_key(uint8_t i, int32_t common) {
+  key_state_t *const key = &key_matrix[i];
+  // Com o repouso em dúvida, a distância até ele não diz nada.
+  if (rest_starting || rest_resettling || supply_changing || rest_track[i].doubt) {
+    learn_skip(&learns[i]);
+    return;
+  }
+  const actuation_t *const actuation = &CURRENT_PROFILE.actuation_map[i];
+  const uint16_t rest = key->adc_rest_value;
+  const int32_t offset = (int32_t)key->adc_filtered - common - rest;
+  const uint16_t found =
+      learn_feed(&learns[i], (uint16_t)M_MAX(0, offset), !key->moving,
+                 (uint16_t)(matrix_bottom(actuation, key) - rest), matrix_span(actuation, MIN_SPAN));
+  if (found) {
+    bottom_spans[i] = found;
+    key->adc_bottom_out_value = matrix_bottom_out_value(i, rest);
+    learn_unsaved = true;
+  }
+}
+
+// Uma vez por milissegundo, aprende o fundo das teclas em uso. Só passa por elas.
+static void matrix_learn(int32_t common) {
+  for (uint32_t j = 0; j < moving_count; j++) {
+    const uint8_t i = moving_keys[j];
+    if (!is_open[i]) {
+      is_open[i] = true;
+      open_keys[open_count++] = i;
+    }
+  }
+  for (uint32_t j = 0; j < open_count;) {
+    const uint8_t i = open_keys[j];
+    matrix_learn_key(i, common);
+    if (key_matrix[i].moving) {
+      j++;
+    } else {
+      is_open[i] = false;
+      open_keys[j] = open_keys[--open_count];
+    }
+  }
+}
+
+static void matrix_save_learned(void) {
+  if (any_moving) {
+    learn_tick = timer_read();
+  } else if (timer_elapsed(learn_tick) >= LEARN_SAVE) {
+    // Uma tecla por vez, para não segurar o laço principal
+    for (uint32_t i = 0; i < NUM_KEYS; i++) {
+      if (bottom_spans[i] != eeconfig->bottom_out_threshold[i]) {
+        EECONFIG_WRITE(bottom_out_threshold[i], &bottom_spans[i]);
+        return;
+      }
+    }
+    learn_unsaved = false;
+  }
 }
 
 void matrix_scan(void) {
@@ -582,6 +665,10 @@ void matrix_scan(void) {
   } else if (timer_read() != rest_tick) {
     rest_tick = timer_read();
     matrix_track_rest(common);
+    if (eeconfig->options.auto_calibration)
+      matrix_learn(common);
+    if (learn_unsaved)
+      matrix_save_learned();
   }
 }
 

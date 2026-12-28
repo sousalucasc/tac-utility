@@ -1297,6 +1297,79 @@ def bottom_out(board, key, span):
     return depth
 
 
+def auto_calibration(board, on=True):
+    """Muda só essa opção, como o app."""
+    options = struct.unpack_from("<H", board.command(9), 1)[0]
+    options = options | 8 if on else options & ~8
+    assert board.command(10, *struct.pack("<H", options))[0] == 10
+    assert struct.unpack_from("<H", board.command(9), 1)[0] == options
+
+
+def full_presses(board, key, bottom, times):
+    """Apertos até uma parada dura, com força um pouco diferente em cada um."""
+    k = KEYS[key]
+    for n in range(times):
+        at = bottom - 8 + n * 7 % 17
+        for to, ms in ((at + 40, 5), (at, 3)):
+            move(board, k, REST + to, ms)
+        # O filtro demora mais aqui: são menos varreduras por ms que no teclado.
+        board.ticks(85)
+        move(board, k, REST, 5)
+        board.ticks(45)
+
+
+def span_of(board, key):
+    state = key_state(board, KEYS[key])
+    return state[2] - state[1]
+
+
+def test_fundo_aprendido_no_uso():
+    flash = new_flash()
+    board = ready(boot(flash))
+    late(board)
+    before = span_of(board, "K")
+    full_presses(board, "K", 850, 6)
+    assert span_of(board, "K") == before, "vem desligado"
+    auto_calibration(board)
+    board.keys_sent.clear()
+    full_presses(board, "K", 850, 6)
+    learned = span_of(board, "K")
+    assert 830 <= learned <= 860, learned
+    assert [on for on, _ in board.keys_sent] == [True, False] * 6, "um aperto continua sendo um"
+    assert span_of(board, "J") == before, "as outras não mudam"
+    # Só é salvo com o teclado parado.
+    saved = lambda: struct.unpack("<H", board.uc.mem_read(SYM["wl_cache"] + 10 + 2 * KEYS["K"], 2))[0]
+    assert saved() != learned
+    board.ticks(1000)
+    assert saved() != learned, "ainda não passou o tempo"
+    board.uc.mem_write(SYM["learn_tick"], struct.pack("<I", (board.word("counter") - 30_000) & 0xFFFFFFFF))
+    board.ticks(10)
+    assert saved() == learned
+    assert not board.errors, board.errors
+    board.off()
+    board = ready(boot(flash))
+    assert abs(span_of(board, "K") - learned) <= 1, "continua depois de desligar"
+    # Desligar congela, e a volta de fábrica apaga o aprendido.
+    auto_calibration(board, on=False)
+    late(board)
+    full_presses(board, "K", 950, 6)
+    assert abs(span_of(board, "K") - learned) <= 1
+    assert board.command(3)[0] == 3
+    board.ticks(20)
+    assert span_of(board, "K") == before
+
+
+def test_apertos_leves_nao_mudam_o_fundo():
+    board = ready(boot(new_flash()))
+    late(board)
+    auto_calibration(board)
+    before = span_of(board, "K")
+    random = Random(9)
+    for n in range(30):
+        full_presses(board, "K", before if n % 8 == 0 else round(before * random.uniform(0.7, 0.97)), 1)
+    assert span_of(board, "K") == before
+
+
 def test_switches_misturados():
     """Cada tecla usa o curso do seu switch, também depois de desligar."""
     flash = new_flash()
@@ -1370,7 +1443,7 @@ def comes_from(version, light=(255, 255, 255, 0)):
     flash = new_flash()
     flash[CONFIRM - FLASH :] = zlib.decompress((Path(__file__).parent / f"memoria-{version}.z").read_bytes())
     board = ready(boot(flash))
-    assert board.command(0)[1:3] == b"\x11\x01"
+    assert board.command(0)[1:3] == b"\x20\x01"
     changed = struct.pack("<5H4B", 1230, 100, 200, 300, 250, 1, 1, 3, 0)
     for profile in range(4):
         for key in ("K", "Z"):

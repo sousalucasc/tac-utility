@@ -49,6 +49,9 @@ pub trait Keyboard {
     /// cor vale até desligar.
     fn set_light(&mut self, light: Light, save: bool) -> Result<Option<Light>, LinkError>;
 
+    /// `None` se o firmware não souber aprender o fundo, ou não aceitar.
+    fn set_auto_calibration(&mut self, on: bool) -> Result<Option<bool>, LinkError>;
+
     /// Chamado uma vez, depois da primeira leitura boa.
     fn begin(&mut self) -> Result<(), LinkError>;
 

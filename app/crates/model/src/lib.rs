@@ -46,7 +46,7 @@ impl Default for KeySettings {
             release: 400,
             continuous: false,
             top_deadzone: 0,
-            bottom_deadzone: 0,
+            bottom_deadzone: 150,
             switch: 0,
             spacer: 0,
         }

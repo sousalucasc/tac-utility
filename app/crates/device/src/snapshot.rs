@@ -17,6 +17,8 @@ pub struct Snapshot {
     pub settings: Settings,
     /// `None` se o app não souber mudar a luz deste firmware.
     pub light: Option<Light>,
+    /// Aprende o fundo das teclas no uso? `None` se o firmware não souber.
+    pub auto_calibration: Option<bool>,
     pub firmware: Firmware,
 }
 
@@ -136,6 +138,7 @@ impl Snapshot {
             profile: ProfileIndex::new(0).unwrap(),
             polling_hz: 8000,
             light: None,
+            auto_calibration: None,
             firmware: Firmware::Akko(Akko {
                 options: Options { second_fn: true, anti_mistouch: false, rt_stability: 0 },
                 modes: settings.keys.map(|k| if k.rapid_trigger { RAPID_TRIGGER } else { 0 }),
@@ -150,7 +153,8 @@ impl Snapshot {
         let firmware = Firmware::Own { confirmed: true };
         let version = crate::update::Image::OWN_VERSION;
         let light = Some(Light::OFF);
-        let mut snapshot = Snapshot { version, firmware, light, ..Self::example(settings.clone()) };
+        let auto_calibration = Some(false);
+        let mut snapshot = Snapshot { version, firmware, light, auto_calibration, ..Self::example(settings.clone()) };
         snapshot.settings = snapshot.accept(settings);
         snapshot
     }

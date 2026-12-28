@@ -47,7 +47,9 @@ impl KeyEngine {
             _ if !s.rapid_trigger => {}
             Phase::Down if pos.saturating_add(release) < self.extremum => self.go(Phase::Up, pos),
             Phase::Down => self.extremum = self.extremum.max(pos),
-            Phase::Up if self.extremum.saturating_add(s.press) < pos && (s.continuous || acts) => self.go(Phase::Down, pos),
+            Phase::Up if self.extremum.saturating_add(s.press) < pos && (s.continuous || acts) => {
+                self.go(Phase::Down, pos)
+            }
             Phase::Up => self.extremum = self.extremum.min(pos),
         }
         self.is_pressed()

@@ -45,6 +45,8 @@ pub enum Event {
     /// Luz do teclado depois do último pedido com este número. `None` se ele não
     /// aceitou.
     Light(u64, Option<Light>),
+    /// Como a auto calibração ficou.
+    AutoCalibration(bool),
     Calibration(Stage),
     /// Apertos completos de cada tecla. Só o firmware próprio conta.
     Presses(Box<[u8; KEYS.len()]>),
@@ -85,6 +87,8 @@ pub enum Command {
         light: Light,
         save: bool,
     },
+    /// Liga ou desliga o fundo aprendido no uso.
+    AutoCalibration(bool),
     StartCalibration,
     FinishCalibration,
     CancelCalibration,
@@ -287,6 +291,12 @@ fn session(
                     }
                     if save || now.is_none() {
                         emit(Event::Light(id, now));
+                    }
+                }
+                Command::AutoCalibration(on) => {
+                    if known.auto_calibration.is_some() {
+                        known.auto_calibration = keyboard.set_auto_calibration(on)?.or(known.auto_calibration);
+                        emit(Event::AutoCalibration(known.auto_calibration == Some(true)));
                     }
                 }
                 Command::SelectProfile(profile) if calibrating.is_none() => {

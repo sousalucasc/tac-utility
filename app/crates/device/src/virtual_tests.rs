@@ -674,6 +674,27 @@ fn app_troca_e_reconecta_sozinho() {
 
 #[test]
 #[ignore = "usa o firmware compilado"]
+fn auto_calibracao_liga_e_continua_ligada() {
+    let board = Virtual::new();
+    let (mut app, first) = App::open(&board, "auto");
+    assert_eq!((first.auto_calibration, first.polling_hz), (Some(false), 8000), "vem desligada");
+    app.send(Command::AutoCalibration(true));
+    let on = app.until(|e| match e {
+        Event::AutoCalibration(on) => Some(on),
+        _ => None,
+    });
+    assert!(on);
+    let mut target = first.settings.clone();
+    target.keys[0].actuation = 900;
+    assert_eq!(app.apply(1, &target).expect("grava").auto_calibration, Some(true));
+    drop(app);
+    board.power_cycle();
+    let now = board.read();
+    assert_eq!((now.auto_calibration, now.polling_hz), (Some(true), 8000), "as outras opções não mudam");
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
 fn luz_mostra_no_arraste_e_grava_ao_soltar() {
     let board = Virtual::new();
     let (mut app, first) = App::open(&board, "luz");

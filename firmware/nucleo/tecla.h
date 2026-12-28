@@ -148,3 +148,26 @@ bool bottom_feed(bottom_calibration_t *b, uint16_t reading);
 
 // Fundo medido, ou 0 se a tecla ainda não foi apertada até o fim.
 uint16_t bottom_result(const bottom_calibration_t *b);
+
+// Fundo aprendido no uso. Um fundo é uma parada dura: apertos completos assentam
+// sempre no mesmo lugar, e meio aperto cada vez em um. Por isso só vale uma
+// sequência de apertos parecidos, sem nenhum mais fundo no meio.
+
+typedef struct {
+  uint16_t reference;
+  uint16_t settled;
+  // O mais fundo da sequência, e quanto os outros ficaram acima dele, somados
+  uint16_t top;
+  uint16_t deficit;
+  uint8_t steady;
+  uint8_t hits;
+  uint8_t misses;
+} learn_t;
+
+// Uma leitura por milissegundo, contada do repouso. `span` é o fundo em uso e
+// `least` o menor aceito. Devolve o fundo novo, ou 0 se nada muda. Só muda com a
+// tecla solta (`resting`).
+uint16_t learn_feed(learn_t *l, uint16_t offset, bool resting, uint16_t span, uint16_t least);
+
+// Esquece o aperto em andamento, mas não a sequência.
+void learn_skip(learn_t *l);

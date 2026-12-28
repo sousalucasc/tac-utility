@@ -29,6 +29,8 @@ pub const DIRECT_TRIGGER: u16 = 0x0106;
 pub const LIGHT: u16 = 0x0108;
 /// Primeira versão com o atalho que liga e desliga a luz.
 pub const LIGHT_TOGGLE: u16 = 0x0109;
+/// Primeira versão que aprende o fundo das teclas no uso.
+pub const AUTO_CALIBRATION: u16 = 0x0120;
 /// Switches que as versões anteriores conhecem.
 pub const OLD_SWITCHES: u8 = 8;
 
@@ -52,6 +54,8 @@ pub enum Request {
     Reboot,
     Profile,
     Options,
+    /// Os 16 bits de `options`, com o que o app não conhece como veio.
+    SetOptions(u16),
     SelectProfile(u8),
     /// Aprova o firmware: sem isto, ele volta para atualização em 3 partidas.
     Confirm,
@@ -112,6 +116,7 @@ impl Request {
             Request::Sensors { .. } => 5,
             Request::Profile => 8,
             Request::Options => 9,
+            Request::SetOptions(_) => 10,
             Request::UpdateMode => 64,
             Request::Confirm => 65,
             Request::StartCalibration => 66,
@@ -133,6 +138,7 @@ impl Request {
         let mut bytes = vec![0, self.id()];
         match self {
             Request::SelectProfile(p) => bytes.push(*p),
+            Request::SetOptions(raw) => bytes.extend(raw.to_le_bytes()),
             Request::SetLight { light, save } => {
                 bytes.extend(light.color);
                 bytes.extend([light.brightness, *save as u8]);
@@ -248,6 +254,20 @@ pub fn polling_hz(r: &Reply) -> u16 {
     } else {
         1000
     }
+}
+
+const AUTO_CALIBRATION_BIT: u16 = 1 << 3;
+
+pub fn options(r: &Reply) -> u16 {
+    u16::from_le_bytes([r[1], r[2]])
+}
+
+pub fn auto_calibration(options: u16) -> bool {
+    options & AUTO_CALIBRATION_BIT != 0
+}
+
+pub fn with_auto_calibration(options: u16, on: bool) -> u16 {
+    options & !AUTO_CALIBRATION_BIT | if on { AUTO_CALIBRATION_BIT } else { 0 }
 }
 
 pub fn light(r: &Reply) -> Light {

@@ -64,6 +64,28 @@ extern "C" {
     fn bottom_start(b: *mut BottomCalibration, rest: u16, floor: u16, minimum: u16, noise: u16, hold: u16);
     fn bottom_feed(b: *mut BottomCalibration, reading: u16) -> bool;
     fn bottom_result(b: *const BottomCalibration) -> u16;
+    fn learn_feed(l: *mut Learn, offset: u16, resting: bool, span: u16, least: u16) -> u16;
+}
+
+/// Fundo aprendido no uso.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Learn {
+    reference: u16,
+    settled: u16,
+    top: u16,
+    deficit: u16,
+    steady: u8,
+    hits: u8,
+    misses: u8,
+}
+
+impl Learn {
+    pub fn feed(&mut self, offset: u16, resting: bool, span: u16, least: u16) -> Option<u16> {
+        // SAFETY: referência válida, com o mesmo formato da struct em C.
+        let found = unsafe { learn_feed(self, offset, resting, span, least) };
+        (found != 0).then_some(found)
+    }
 }
 
 /// Filtro e rastro do Direct Trigger.

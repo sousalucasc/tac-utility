@@ -46,7 +46,7 @@ impl Studio {
             Page::Actuation => self.actuation(cx),
             Page::Rapid => self.rapid(cx),
             Page::Switches => self.switches(cx),
-            Page::Calibration => row().child(self.calibration_card(cx)).child(self.calibration_help()),
+            Page::Calibration => row().child(self.calibration_card(cx)).child(self.calibration_help(cx)),
             Page::General => self.general(cx),
             Page::Profiles => self.profiles(cx),
             Page::Remap => self.remap_screen(cx),
@@ -395,7 +395,24 @@ impl Studio {
         format!("{} {}", name(switch.brand), name(switch.name))
     }
 
-    fn calibration_help(&self) -> Div {
+    fn auto_calibration_part(&self, cx: &mut Context<Self>) -> Div {
+        let on = self.auto_calibration() == Some(true);
+        let live = self.auto_calibration().is_some() && self.can_edit();
+        let switch = self.switch("auto", on, live, !live).debug_selector(|| "auto".into()).when(live, |el| {
+            el.on_click(cx.listener(move |this, _, _, cx| {
+                this.set_auto_calibration(!on);
+                cx.notify();
+            }))
+        });
+        let about = if self.auto_calibration().is_none() {
+            tr("Precisa do firmware 1.20. Atualize na tela Firmware.")
+        } else {
+            tr("O teclado aprende o fundo de cada tecla com os seus apertos completos, e só muda com ela solta.")
+        };
+        div().flex().flex_col().child(card_title(tr("Auto calibração"), None, Some(switch))).child(paragraph(about))
+    }
+
+    fn calibration_help(&self, cx: &mut Context<Self>) -> Div {
         let body = card().child(card_title(tr("Quando calibrar"), None, None));
         let spaced = self.profile.settings.keys.iter().filter(|k| k.spacer > 0).count();
         body.child(paragraph(tr(
@@ -403,6 +420,7 @@ impl Studio {
         )))
         .child(fact("Switch", self.switch_name()))
         .child(fact(tr("Teclas com espaçador"), spaced.to_string()))
+        .when(!self.is_akko(), |el| el.child(self.auto_calibration_part(cx).mt(px(20.))))
         .child(div().flex_1())
         .when(self.is_akko(), |el| {
             el.child(notice(trf(

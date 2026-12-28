@@ -263,3 +263,70 @@ bool bottom_feed(bottom_calibration_t *b, uint16_t reading) {
 uint16_t bottom_result(const bottom_calibration_t *b) {
   return b->presses ? b->shallowest : 0;
 }
+
+// Diferença que ainda conta como leitura parada, e tempo parada, em ms
+#define LEARN_NOISE 8
+#define LEARN_HOLD 20
+// Maior fundo aceito, em unidades
+#define LEARN_MOST 1500
+// Apertos seguidos para mudar o fundo. Bem mais fundo que o atual é prova de que
+// ele estava raso. Perto dele, a força do dedo muda o resultado, e a média precisa
+// de mais apertos. Bem mais raso pode ser só um dedo leve.
+#define LEARN_DEEPER 4
+#define LEARN_CLOSE 24
+#define LEARN_FAR 40
+
+void learn_skip(learn_t *l) { l->settled = l->steady = 0; }
+
+static void learn_restart(learn_t *l, uint16_t top) {
+  l->top = top;
+  l->deficit = 0;
+  l->hits = top ? 1 : 0;
+  l->misses = 0;
+}
+
+static uint16_t learn_press(learn_t *l, uint16_t value, uint16_t span) {
+  const uint16_t near = value / 20;
+  if (value > l->top + near) {
+    learn_restart(l, value);
+  } else if (value > l->top) {
+    l->deficit = (uint16_t)(l->deficit + l->hits * (value - l->top));
+    l->top = value;
+    l->hits++;
+  } else if (l->top - value <= near) {
+    l->deficit = (uint16_t)(l->deficit + l->top - value);
+    l->hits++;
+  } else if (++l->misses * 4 > l->hits + 4) {
+    learn_restart(l, 0);
+  }
+  if (!l->hits)
+    return 0;
+
+  const uint16_t found = (uint16_t)(l->top - l->deficit / l->hits);
+  const uint8_t needed = found > span + span / 20    ? LEARN_DEEPER
+                         : found >= span - span / 10 ? LEARN_CLOSE
+                                                     : LEARN_FAR;
+  if (l->hits < needed)
+    return 0;
+  learn_restart(l, 0);
+  const uint16_t change = found > span ? found - span : span - found;
+  // Pouca diferença é só a força do dedo.
+  return change > span / 40 ? found : 0;
+}
+
+uint16_t learn_feed(learn_t *l, uint16_t offset, bool resting, uint16_t span, uint16_t least) {
+  if (resting) {
+    const uint16_t value = l->settled;
+    learn_skip(l);
+    return value >= least && value <= LEARN_MOST ? learn_press(l, value, span) : 0;
+  }
+  const uint16_t distance = offset > l->reference ? offset - l->reference : l->reference - offset;
+  if (distance > LEARN_NOISE) {
+    l->reference = offset;
+    l->steady = 0;
+  } else if (l->steady < LEARN_HOLD && ++l->steady == LEARN_HOLD && l->reference > l->settled) {
+    // O pico da batida passa rápido e fica de fora.
+    l->settled = l->reference;
+  }
+  return 0;
+}

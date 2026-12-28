@@ -54,8 +54,10 @@ typedef union __attribute__((packed)) {
     // Whether 8kHz polling rate is enabled. Only applicable if USB HS is
     // enabled. If disabled, the 1kHz polling rate is used instead.
     bool high_polling_rate_enabled : 1;
+    // Desde a 1.20: o fundo de cada tecla é aprendido no uso
+    bool auto_calibration : 1;
     // Reserved bits for future use
-    uint16_t reserved : 13;
+    uint16_t reserved : 12;
   };
   uint16_t raw;
 } eeconfig_options_t;
@@ -92,7 +94,8 @@ typedef struct __attribute__((packed)) {
 
   // Calibration configuration
   eeconfig_calibration_t calibration;
-  // Diferença entre fundo e repouso, medida na calibração guiada. 0 = não medida
+  // Diferença entre fundo e repouso, da calibração guiada ou aprendida no uso.
+  // 0 = não medida
   uint16_t bottom_out_threshold[NUM_KEYS];
   // Options configuration
   eeconfig_options_t options;

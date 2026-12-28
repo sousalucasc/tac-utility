@@ -1,6 +1,6 @@
 # Firmware do TAC75 HE
 
-**Em uso em um TAC75 HE desde 24/12/2026**, gravado pelo USB, sem abrir o teclado. Só esse teclado foi testado. A versão atual é a 1.11, a que está em uso. O ganho do Direct Trigger só foi medido no teclado virtual. Espaçadores só foram testados no teclado virtual.
+**Em uso em um TAC75 HE desde 24/12/2026**, gravado pelo USB, sem abrir o teclado. Só esse teclado foi testado. A versão atual é a 1.20, a que está em uso. O ganho do Direct Trigger só foi medido no teclado virtual. Espaçadores só foram testados no teclado virtual.
 
 | Pasta | Conteúdo |
 |---|---|
@@ -10,7 +10,8 @@
 
 ## O que mudou na libhmk
 
-- **Fundo fixo.** Só a calibração guiada muda o fundo. O original empurra o fundo a cada aperto forte.
+- **Fundo fixo durante o aperto.** Só a calibração guiada e a auto calibração mudam o fundo, sempre com a tecla solta. O original empurra o fundo a cada aperto forte.
+- **Auto calibração**, desligada de fábrica. Aprende o fundo com apertos que assentam no mesmo lugar: 4 seguidos se ele estava bem raso, 24 perto do certo e 40 se parecer bem mais raso. Meio aperto não conta, e diferença de até 2,5% fica como está. O aprendido só é salvo com o teclado parado por 30 s. Em gravações de uso real, um fundo errado em até 30% voltou a menos de 3% do certo.
 - **Micrômetros** no lugar da escala de 0 a 255, folga no fundo e curva por tecla.
 - **Um switch por tecla**, de uma lista de 54, com o curso de cada um, e **espaçador** de 0,05 mm em 0,05 mm. A tecla fica com pelo menos 2 mm de curso.
 - **Aproveita a calibração da Akko**, que o bootloader não apaga, até você fazer a guiada.

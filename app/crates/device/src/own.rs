@@ -241,6 +241,8 @@ impl<X: Exchange> Keyboard for Own<X> {
             polling_hz: proto_hmk::polling_hz(&options),
             settings,
             light,
+            auto_calibration: (identity.version >= proto_hmk::AUTO_CALIBRATION)
+                .then(|| proto_hmk::auto_calibration(proto_hmk::options(&options))),
             firmware: Firmware::Own { confirmed: identity.confirmed },
         }))
     }
@@ -270,6 +272,15 @@ impl<X: Exchange> Keyboard for Own<X> {
             return Ok(None);
         }
         Ok(self.ask(Request::Light)?.map(|r| proto_hmk::light(&r)))
+    }
+
+    fn set_auto_calibration(&mut self, on: bool) -> Result<Option<bool>, LinkError> {
+        let Some(now) = self.ask(Request::Options)? else { return Ok(None) };
+        let raw = proto_hmk::with_auto_calibration(proto_hmk::options(&now), on);
+        if self.ask(Request::SetOptions(raw))?.is_none() {
+            return Ok(None);
+        }
+        Ok(self.ask(Request::Options)?.map(|r| proto_hmk::auto_calibration(proto_hmk::options(&r))))
     }
 
     /// Ler tudo prova que dá para falar com o firmware e, portanto, atualizá-lo.

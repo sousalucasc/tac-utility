@@ -51,6 +51,10 @@ impl<L: Link> Keyboard for L {
         Ok(None)
     }
 
+    fn set_auto_calibration(&mut self, _: bool) -> Result<Option<bool>, LinkError> {
+        Ok(None)
+    }
+
     fn select_profile(&mut self, profile: ProfileIndex) -> Result<(), LinkError> {
         self.send(Request::SelectProfile(profile))?;
         sleep(PROFILE_DELAY);
@@ -144,6 +148,7 @@ fn read_akko(link: &mut impl Link) -> Result<Option<Snapshot>, LinkError> {
         polling_hz,
         settings: Settings { keys, main, fn_layer },
         light: None,
+        auto_calibration: None,
         firmware: Firmware::Akko(Akko {
             options,
             modes: std::array::from_fn(|i| mode[KEYS[i].slot as usize]),

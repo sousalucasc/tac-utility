@@ -203,6 +203,8 @@ pub struct Studio {
     pub selected: [bool; COUNT],
     pub painting: Option<bool>,
     pub calibration: Calibration,
+    /// Auto calibração na demonstração.
+    pub demo_auto: bool,
     pub layer: Layer,
     /// Tecla escolhida na tela Remapear.
     pub remapping: Option<usize>,
@@ -268,6 +270,7 @@ impl Studio {
             selected: [false; COUNT],
             painting: None,
             calibration: Calibration::Idle,
+            demo_auto: false,
             layer: Layer::Main,
             remapping: None,
             search: String::new(),
@@ -429,6 +432,7 @@ impl Studio {
                     k.snapshot.light.into_iter().for_each(|light| self.light.show(light));
                 }
             }
+            (Event::AutoCalibration(on), Source::Keyboard(k)) => k.snapshot.auto_calibration = Some(on),
             (Event::Backup(backup), Source::Keyboard(k)) => k.backup = Some(backup),
             (Event::Presses(presses), Source::Keyboard(_)) => {
                 if let Calibration::Bottom(done) = &mut self.calibration {
@@ -451,6 +455,7 @@ impl Studio {
                 | Event::Rejected(..)
                 | Event::Backup(_)
                 | Event::Light(..)
+                | Event::AutoCalibration(_)
                 | Event::Calibration(_)
                 | Event::Presses(_),
                 Source::Demo,
@@ -1164,6 +1169,19 @@ impl Studio {
 
     fn is_calibrating(&self) -> bool {
         matches!(self.calibration, Calibration::Rest | Calibration::Bottom(_))
+    }
+
+    /// Ligada, desligada, ou `None` se o firmware não tiver.
+    pub fn auto_calibration(&self) -> Option<bool> {
+        self.keyboard_data().map_or(Some(self.demo_auto), |k| k.snapshot.auto_calibration)
+    }
+
+    pub fn set_auto_calibration(&mut self, on: bool) {
+        if self.is_demo() {
+            self.demo_auto = on;
+        } else {
+            self.send(Command::AutoCalibration(on));
+        }
     }
 
     pub fn start_calibration(&mut self, cx: &mut Context<Self>) {

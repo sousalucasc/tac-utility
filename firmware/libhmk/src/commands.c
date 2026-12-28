@@ -211,6 +211,7 @@ static void command_process(void) {
   case COMMAND_FACTORY_RESET: {
     advanced_key_clear();
     success = eeconfig_reset();
+    matrix_load_bottoms();
     light_set(&eeconfig->light.value, false);
     layout_load_advanced_keys();
     break;

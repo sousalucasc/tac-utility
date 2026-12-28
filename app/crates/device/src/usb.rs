@@ -356,6 +356,10 @@ impl Keyboard for UsbKeyboard {
         self.get_mut().set_light(light, save)
     }
 
+    fn set_auto_calibration(&mut self, on: bool) -> Result<Option<bool>, LinkError> {
+        self.get_mut().set_auto_calibration(on)
+    }
+
     fn begin(&mut self) -> Result<(), LinkError> {
         self.get_mut().begin()
     }

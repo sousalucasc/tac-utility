@@ -131,10 +131,12 @@ fn digitar_um_valor(cx: &mut TestAppContext) {
     studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 800));
     click(cx, field);
     cx.simulate_keystrokes("9 9 enter");
-    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 3900, "limitado ao curso"));
+    studio.read_with(cx, |s, _| {
+        assert_eq!(s.profile.settings.keys[index("D")].actuation, 3750, "limitado ao curso, menos a folga do fundo")
+    });
     click(cx, field);
     cx.simulate_keystrokes("2 escape");
-    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 3900));
+    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 3750));
 }
 
 #[gpui::test]
@@ -186,15 +188,27 @@ fn trocar_de_switch_ajusta_a_atuacao(cx: &mut TestAppContext) {
     let (studio, cx) = open(cx);
     studio.update(cx, |s, _| {
         s.selected = [true; COUNT];
-        s.change_selected(|k| k.actuation = 3900);
+        s.change_selected(|k| k.actuation = 3750);
         s.choose_switch(1);
-        assert!(s.profile.settings.keys.iter().all(|k| k.actuation == 3400));
+        assert!(s.profile.settings.keys.iter().all(|k| k.actuation == 3250));
     });
     cx.simulate_keystrokes("ctrl-z");
     studio.read_with(cx, |s, _| {
         assert!(s.profile.settings.keys.iter().all(|k| k.switch == 0));
-        assert!(s.profile.settings.keys.iter().all(|k| k.actuation == 3900));
+        assert!(s.profile.settings.keys.iter().all(|k| k.actuation == 3750));
     });
+}
+
+#[gpui::test]
+fn botao_da_auto_calibracao(cx: &mut TestAppContext) {
+    let (studio, cx) = open(cx);
+    go(&studio, cx, Page::Calibration);
+    let at = cx.debug_bounds("auto").expect("botão na tela").center();
+    click(cx, at);
+    studio.read_with(cx, |s, _| assert_eq!(s.auto_calibration(), Some(true)));
+    let at = cx.debug_bounds("auto").expect("botão na tela").center();
+    click(cx, at);
+    studio.read_with(cx, |s, _| assert_eq!(s.auto_calibration(), Some(false)));
 }
 
 fn example(keys: model::Keys) -> Box<Snapshot> {
