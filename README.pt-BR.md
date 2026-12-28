@@ -16,12 +16,11 @@ Feito em Rust. Sem Electron.
 
 **[Baixar](https://github.com/sousalucasc/tac-utility/releases/latest)** ·
 [Recursos](#recursos) ·
-[Direct Trigger](#direct-trigger) ·
 [Como começar](#como-começar) ·
 [Riscos](#riscos) ·
 [English](README.md)
 
-<img src="imagens/pt/demo.gif" width="900" alt="Selecionando duas teclas, vendo o movimento ao vivo e ligando o RT Contínuo e o Direct Trigger">
+<img src="imagens/pt/demo.gif" width="900" alt="Selecionando duas teclas, vendo o movimento ao vivo e ligando o RT Contínuo">
 
 </div>
 
@@ -71,7 +70,7 @@ Uma cor para todas as teclas, com brilho. O teclado acompanha enquanto você arr
 <td valign="top">
 
 ### Trava do Windows
-<kbd>Fn</kbd>+<kbd>Win</kbd> trava a tecla Windows enquanto você joga. Os LEDs brancos mostram o Caps Lock, o Scroll Lock e a trava. *Firmware próprio.*
+<kbd>Fn</kbd>+<kbd>Win</kbd> trava a tecla Windows enquanto você joga. Os LEDs brancos mostram o Caps Lock, o modo digitação e a trava. *Firmware próprio.*
 
 </td>
 </tr>
@@ -98,30 +97,14 @@ Uma cor para todas as teclas, com brilho. O teclado acompanha enquanto você arr
 | Deadzone no fundo | Só em apertos lentos | **Em qualquer velocidade** |
 | Rapid Trigger contínuo | ❌ | ✅ |
 | Switch diferente por tecla, com espaçador | ❌ | ✅ |
-| Direct Trigger | ❌ | Experimental |
+| Snap Tap (SOCD) | Existe, mas o TEC não configura | ✅ |
+| Modo digitação | ❌ | ✅ |
 | Luzes (RGB) | Funcionam, mas o TEC não configura | Uma cor e o brilho, sem efeitos. Fn + L liga e desliga |
 | Trava da tecla Windows | ✅ | ✅ |
 | Troca WASD/setas, roda do mouse | ✅ | ❌ |
 
-## Direct Trigger
-
-> [!NOTE]
-> Experimental, desligado por padrão e só no firmware próprio (1.06 ou mais novo).
-
-O Rapid Trigger olha só a **distância**. O Direct Trigger olha também a **velocidade do dedo**. A ideia vem da bateria: um pedal direct drive não tem folga de corrente, e um trigger conta até o golpe curto.
-
-| | Rapid Trigger | Direct Trigger |
-|---|---|---|
-| Reage a | Uma distância fixa | Distância e velocidade do dedo |
-| Menor sensibilidade | 0,10 mm | 0,05 mm |
-| Toque duplo | – | O limiar sobe depois de cada toque, por uns 8 ms |
-
-Desde o firmware 2.0, todas as teclas usam o filtro leve que era só do Direct Trigger, então a diferença entre os dois é pequena.
-
-**Para experimentar:** ligue em **Ajustes > Configurações gerais > Experimental** e depois ative nas teclas que quiser, na tela **Rapid Trigger**. Cada aperto continua sendo um aperto: ele nunca cria nem adivinha um toque.
-
 <div align="center">
-<img src="imagens/pt/rapid.png" width="820" alt="Tela Rapid Trigger, com o RT Contínuo e o Direct Trigger ligados em B, N e M">
+<img src="imagens/pt/rapid.png" width="820" alt="Tela Rapid Trigger, com o RT Contínuo ligado em B, N e M">
 </div>
 
 ## Velocidade
@@ -130,10 +113,29 @@ O firmware 2.0 suaviza menos os sensores quando o dedo é rápido, e lê mais ve
 
 | | Antes | Firmware 2.0 |
 |---|:---:|:---:|
-| Linha com teclas em Rapid Trigger ou Direct Trigger | 3,9 ms | **0,6 ms** |
+| Linha com teclas em Rapid Trigger | 3,9 ms | **0,6 ms** |
 | Outra linha medida | 3,9 ms | **0,9 ms** |
 
 Não há nada para ligar: o teclado escolhe a linha sozinho.
+
+Desde o firmware 2.20, a atuação e o Rapid Trigger vão até 0,05 mm. Em cerca de 2.800 toques gravados, 0,05 mm não criou nenhum toque falso a mais que 0,10 mm. No começo do curso, o ruído do sensor ainda é o limite, em cerca de 0,1 mm.
+
+## Snap Tap (SOCD)
+
+Junta duas teclas opostas, como A e D. Com as duas apertadas, o teclado envia só uma, e você muda de lado sem precisar soltar a primeira. Precisa do firmware 2.20.
+
+Na tela **Teclas Avançadas**, clique em duas teclas, ou use o botão que cria A + D e W + S. Cada par tem a sua regra: a última apertada, a mais funda, sempre a mesma, ou nenhuma. Os pares são de cada perfil, que começa sem nenhum.
+
+<div align="center">
+<img src="imagens/pt/pares.png" width="820" alt="Tela Teclas Avançadas, com os pares A + D, W + S e das setas">
+</div>
+
+> [!WARNING]
+> Os servidores oficiais do CS2 expulsam quem usa, e as regras do osu! não permitem. Veja a regra de cada jogo e deixe os pares em um perfil só para ele.
+
+## Modo digitação
+
+<kbd>Fn</kbd>+<kbd>R-Ctrl</kbd> desliga o Rapid Trigger e o Snap Tap em todas as teclas, para quando você sai do jogo e vai escrever. O LED do Scroll Lock fica aceso enquanto isso. Aperte de novo e o perfil volta como estava: nada nele muda. As teclas com Rapid Trigger acionam em 1,6 mm ou mais fundo nesse modo, para o dedo apoiado não digitar. O teclado sempre liga com ele desligado. Precisa do firmware 2.20.
 
 ## Como começar
 

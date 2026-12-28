@@ -9,7 +9,7 @@ use std::{
 };
 
 use futures_channel::mpsc::UnboundedReceiver;
-use model::{Binding, KeySettings, Layer, Settings, KEYS};
+use model::{Binding, KeySettings, Layer, Rule, Settings, Socd, KEYS};
 use proto_akko::{decode_map, Bank, KeyboardEvent, ProfileIndex, Reply, Request};
 
 use crate::{
@@ -630,21 +630,53 @@ fn copia_antiga_sem_mapas_ainda_serve() {
 }
 
 #[test]
-fn direct_trigger_vai_para_o_arquivo_e_sai_em_firmware_antigo() {
-    let folder = Folder::new("direct");
+fn cinco_centesimos_so_onde_o_firmware_aguenta() {
+    let folder = Folder::new("fino");
     let mut settings = Settings::default();
     let d = key("D");
-    settings.keys[d] = KeySettings { rapid_trigger: true, direct: true, press: 50, release: 50, ..Default::default() };
-    let file = backup::export(&folder.0, "direct", &settings, true).unwrap();
+    settings.keys[d] = KeySettings { actuation: 50, rapid_trigger: true, press: 50, release: 50, ..Default::default() };
+    let file = backup::export(&folder.0, "fino", &settings, true).unwrap();
+    // O TEC 0.7 gravava 2 nas teclas do Direct Trigger. Viram Rapid Trigger.
+    let text = std::fs::read_to_string(&file.path).unwrap();
+    assert!(text.contains(",50,1,50,50,"));
+    std::fs::write(&file.path, text.replace(",50,1,50,50,", ",50,2,50,50,")).unwrap();
     let read = backup::load(&file.path, None).unwrap().settings;
-    assert_eq!((read.keys[d].direct, read.keys[d].press), (true, 50));
+    assert!(read.same_as(&settings));
 
     let mut now = Snapshot::example_own(Settings::default());
-    assert!(now.has_direct() && now.accept(*read.clone()).keys[d].direct);
-    now.version = 0x0105;
-    let old = now.accept(*read.clone()).keys[d];
-    assert!(old.rapid_trigger && !old.direct && old.press == 100, "{old:?}");
-    assert!(!Snapshot::example(Settings::default()).accept(*read).keys[d].direct);
+    let steps = |k: KeySettings| (k.rapid_trigger, k.actuation, k.press, k.release);
+    assert_eq!(steps(now.accept(*read.clone()).keys[d]), (true, 50, 50, 50));
+    now.version = 0x0210;
+    assert_eq!(steps(now.accept(*read.clone()).keys[d]), (true, 100, 100, 100));
+    assert_eq!(steps(Snapshot::example(Settings::default()).accept(*read).keys[d]), (true, 100, 100, 100));
+}
+
+#[test]
+fn pares_de_socd_vao_para_o_arquivo() {
+    let folder = Folder::new("socd");
+    let pair = |a, b, rule| Socd { keys: [key(a), key(b)], rule };
+    let with = Settings { socd: vec![pair("A", "D", Rule::Last), pair("W", "S", Rule::Deepest)], ..Default::default() };
+    let load = |file: &backup::Backup, current| backup::load(&file.path, current).unwrap().settings.socd;
+    let file = backup::export(&folder.0, "pares", &with, true).unwrap();
+    assert_eq!(load(&file, None), with.socd);
+    // Um perfil sem pares tira os que houver; um arquivo antigo deixa como está.
+    let none = backup::export(&folder.0, "sem", &Settings::default(), true).unwrap();
+    assert_eq!(load(&none, Some(&with)), []);
+    let text = std::fs::read_to_string(&none.path).unwrap();
+    std::fs::write(&none.path, text.split("socd,").next().unwrap()).unwrap();
+    assert_eq!(load(&none, Some(&with)), with.socd);
+    let bad = std::fs::read_to_string(&file.path).unwrap() + "0,9,33\n";
+    std::fs::write(&file.path, bad).unwrap();
+    assert_eq!(backup::load(&file.path, None), None, "a tecla A em dois pares");
+
+    let mut now = Snapshot::example_own(with.clone());
+    assert_eq!((now.settings.socd.len(), now.changes_to(&now.settings)), (2, Some(0)));
+    let without = Settings { socd: Vec::new(), ..now.settings.clone() };
+    assert_eq!(now.changes_to(&without), Some(2));
+    now.version = 0x0200;
+    assert_eq!(now.accept(with.clone()).socd, []);
+    assert_eq!(now.changes_to(&Settings { socd: with.socd.clone(), ..without }), None);
+    assert_eq!(Snapshot::example(with.clone()).accept(with).socd, []);
 }
 
 #[test]

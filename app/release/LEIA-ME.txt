@@ -1,4 +1,4 @@
-TEC (TAC Enhanced Control) 0.7.0, com o firmware próprio 2.0
+TEC (TAC Enhanced Control) 0.8.0, com o firmware próprio 2.20
 
 Para o Akko TAC75 HE (USB 3151:502D, ID 2782), no Windows 10 ou 11 de 64 bits.
 Abra o tec.exe. Não precisa instalar. Ele abre em inglês; para usar em
@@ -12,9 +12,12 @@ VEIO DO TAC75 CONFIG?
 cópias de Documentos\TAC75 Config para Documentos\TEC.
 
 NOVO NESTA VERSÃO
-- Um toque no ponto de atuação não se repete mais.
-- As teclas acompanham o dedo rápido bem mais de perto (firmware 2.0).
-- Auto calibração, desligada de fábrica, em Ajustes > Calibração.
+- Snap Tap (SOCD), em Teclas Avançadas. Proibido no osu! e nos servidores oficiais
+  do CS2: veja a regra de cada jogo.
+- Modo digitação: Fn + R-Ctrl desliga o Rapid Trigger e o Snap Tap até você
+  apertar de novo. O LED do Scroll Lock mostra.
+- Atuação e Rapid Trigger até 0,05 mm.
+- O Direct Trigger saiu. As teclas que o usavam viram Rapid Trigger.
 Atualize também o firmware: isso tudo fica no teclado, e não no app.
 
 JÁ USA O FIRMWARE PRÓPRIO?
@@ -40,7 +43,7 @@ https://github.com/sousalucasc/tac-utility/blob/main/README.pt-BR.md#riscos
 
 LICENÇAS
 - Firmware: GPL-3.0, baseado na libhmk. Texto em GPL-3.0.txt.
-  Código: https://github.com/sousalucasc/tac-utility/tree/v0.7.0/firmware
+  Código: https://github.com/sousalucasc/tac-utility/tree/v0.8.0/firmware
 - Fonte Nunito Sans: OFL. Texto em OFL.txt.
 
 Projeto independente, sem ligação com a Akko nem com a Wooting.

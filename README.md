@@ -16,12 +16,11 @@ Written in Rust. No Electron.
 
 **[Download](https://github.com/sousalucasc/tac-utility/releases/latest)** ·
 [Features](#features) ·
-[Direct Trigger](#direct-trigger) ·
 [Get started](#get-started) ·
 [Risks](#risks) ·
 [Português](README.pt-BR.md)
 
-<img src="imagens/demo.gif" width="900" alt="Selecting two keys, watching them move live, and turning on Continuous Rapid Trigger and Direct Trigger">
+<img src="imagens/demo.gif" width="900" alt="Selecting two keys, watching them move live, and turning on Continuous Rapid Trigger">
 
 </div>
 
@@ -71,7 +70,7 @@ One color for every key, with brightness. The keyboard follows as you drag, and 
 <td valign="top">
 
 ### Windows key lock
-<kbd>Fn</kbd>+<kbd>Win</kbd> locks the Windows key while you play. The white LEDs show Caps Lock, Scroll Lock and the lock. *Custom firmware.*
+<kbd>Fn</kbd>+<kbd>Win</kbd> locks the Windows key while you play. The white LEDs show Caps Lock, typing mode and the lock. *Custom firmware.*
 
 </td>
 </tr>
@@ -98,30 +97,14 @@ One color for every key, with brightness. The keyboard follows as you drag, and 
 | Bottom deadzone | Slow presses only | **At any speed** |
 | Continuous Rapid Trigger | ❌ | ✅ |
 | A different switch per key, with spacers | ❌ | ✅ |
-| Direct Trigger | ❌ | Experimental |
+| Snap Tap (SOCD) | Exists, but TEC cannot configure it | ✅ |
+| Typing mode | ❌ | ✅ |
 | Lighting (RGB) | Works, but TEC cannot configure it | One color and brightness, no effects. Fn + L turns it on and off |
 | Windows key lock | ✅ | ✅ |
 | WASD/arrows swap, mouse wheel | ✅ | ❌ |
 
-## Direct Trigger
-
-> [!NOTE]
-> Experimental, off by default, and only on the custom firmware (1.06 or newer).
-
-Rapid Trigger only looks at **distance**. Direct Trigger also looks at **how fast your finger moves**. The idea comes from drumming: a direct drive pedal has no slack in the chain, and a drum trigger counts even a short stroke.
-
-| | Rapid Trigger | Direct Trigger |
-|---|---|---|
-| Reacts to | A fixed distance | Distance and finger speed |
-| Lowest sensitivity | 0.10 mm | 0.05 mm |
-| Double taps | – | The threshold rises after each tap, for about 8 ms |
-
-Since firmware 2.0, every key uses the light filter that used to be only for Direct Trigger, so the gap between the two is small.
-
-**To try it:** turn it on under **Settings > General settings > Experimental**, then enable it for the keys you want on the **Rapid Trigger** screen. Every press is still one press: it never adds or predicts a tap.
-
 <div align="center">
-<img src="imagens/rapid.png" width="820" alt="Rapid Trigger screen, with Continuous RT and Direct Trigger turned on for B, N and M">
+<img src="imagens/rapid.png" width="820" alt="Rapid Trigger screen, with Continuous RT turned on for B, N and M">
 </div>
 
 ## Speed
@@ -130,10 +113,29 @@ Firmware 2.0 smooths the sensors less when your finger is fast, and reads the ro
 
 | | Before | Firmware 2.0 |
 |---|:---:|:---:|
-| Row with Rapid Trigger or Direct Trigger keys | 3.9 ms | **0.6 ms** |
+| Row with Rapid Trigger keys | 3.9 ms | **0.6 ms** |
 | Other row measured | 3.9 ms | **0.9 ms** |
 
 There is nothing to turn on: the keyboard picks the row by itself.
+
+Since firmware 2.20, actuation and Rapid Trigger go down to 0.05 mm. In about 2,800 recorded presses, 0.05 mm added no false press over 0.10 mm. Near the top of the travel, sensor noise still sets the limit, at about 0.1 mm.
+
+## Snap Tap (SOCD)
+
+Links two opposite keys, like A and D. With both held, the keyboard sends only one of them, so you can change direction without releasing the first key. Needs firmware 2.20.
+
+On the **Advanced keys** screen, click two keys, or use the button that adds A + D and W + S. Each pair has its own rule: the last key pressed, the deepest one, always the same one, or neither. Pairs belong to a profile and start empty.
+
+<div align="center">
+<img src="imagens/pares.png" width="820" alt="Advanced keys screen, with the A + D, W + S and arrow pairs">
+</div>
+
+> [!WARNING]
+> Official CS2 servers kick players for it, and the osu! rules do not allow it. Check the rules of each game, and keep the pairs in a profile of their own.
+
+## Typing mode
+
+<kbd>Fn</kbd>+<kbd>R-Ctrl</kbd> turns off Rapid Trigger and Snap Tap on every key, for when you leave the game to write something. The Scroll Lock LED stays on meanwhile. Press it again and the profile works as before: nothing in it is changed. Keys that use Rapid Trigger register at 1.6 mm or deeper in this mode, so a resting finger does not type. The keyboard always starts with it off. Needs firmware 2.20.
 
 ## Get started
 

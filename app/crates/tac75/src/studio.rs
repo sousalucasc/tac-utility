@@ -21,8 +21,8 @@ use gpui::{
     Stateful, Window,
 };
 use model::{
-    light::parse_hex, Binding, History, KeyEngine, KeySettings, Layer, Light, Map, Settings, Um, KEYS, MAX_DEADZONE,
-    MAX_SENSITIVITY, MIN_STEP, SPACER_STEP,
+    light::parse_hex, Binding, History, KeyEngine, KeySettings, Layer, Light, Map, Settings, Um, END_GAP, KEYS,
+    MAX_DEADZONE, MAX_SENSITIVITY, MIN_STEP, SPACER_STEP,
 };
 
 use crate::{
@@ -106,7 +106,7 @@ impl Page {
 
     /// Ainda não tem conteúdo.
     pub fn is_planned(self) -> bool {
-        matches!(self, Page::Advanced | Page::Gamepad | Page::Help)
+        matches!(self, Page::Gamepad | Page::Help)
     }
 }
 
@@ -208,6 +208,10 @@ pub struct Studio {
     pub layer: Layer,
     /// Tecla escolhida na tela Remapear.
     pub remapping: Option<usize>,
+    /// Par escolhido na tela Teclas Avançadas.
+    pub pair: usize,
+    /// Primeira tecla de um par que ainda não tem a segunda.
+    pub pairing: Option<usize>,
     pub search: String,
     /// Filtro do seletor de switches.
     pub brand: Option<&'static str>,
@@ -216,10 +220,6 @@ pub struct Studio {
     names: [String; 4],
     /// Onde os nomes ficam guardados. Vazio na demonstração.
     names_path: Option<PathBuf>,
-    /// Mostra o Direct Trigger, que ainda é experimental.
-    experimental: bool,
-    /// O arquivo existe quando a opção está ligada. Vazio na demonstração.
-    experimental_path: Option<PathBuf>,
     /// Perfis da demonstração. O ativo fica em `profile`.
     demo_profiles: [Profile; 4],
     demo_active: usize,
@@ -273,13 +273,13 @@ impl Studio {
             demo_auto: false,
             layer: Layer::Main,
             remapping: None,
+            pair: 0,
+            pairing: None,
             search: String::new(),
             brand: None,
             brand_menu: false,
             names: Default::default(),
             names_path: None,
-            experimental: false,
-            experimental_path: None,
             demo_profiles: std::array::from_fn(|_| demo.clone()),
             demo_active: 0,
             file_message: None,
@@ -320,7 +320,6 @@ impl Studio {
         let writer = connection.writer();
         self.connection = Some(connection);
         self.load_names(backup::app_dir().join("nomes.txt"));
-        self.load_experimental(backup::app_dir().join("experimental-direct-trigger.txt"));
         self.follow(writer, events, cx);
         cx.on_app_quit(|this, _| {
             this.connection = None;
@@ -406,6 +405,7 @@ impl Studio {
                     switching: None,
                 });
                 self.remapping = None;
+                (self.pair, self.pairing) = (0, None);
             }
             (Event::Applied(id, snapshot), Source::Keyboard(k)) => {
                 k.snapshot = *snapshot;
@@ -617,6 +617,7 @@ impl Studio {
                 let next = self.demo_profiles[index].clone();
                 self.demo_profiles[self.demo_active] = std::mem::replace(&mut self.profile, next);
                 self.demo_active = index;
+                (self.pair, self.pairing) = (0, None);
                 self.history = History::default();
             }
             Source::Keyboard(k) => {
@@ -813,47 +814,9 @@ impl Studio {
         self.keyboard_data().is_none_or(|k| k.snapshot.all_switches())
     }
 
-    pub fn has_direct(&self) -> bool {
-        self.keyboard_data().is_none_or(|k| k.snapshot.has_direct())
-    }
-
-    pub fn is_experimental(&self) -> bool {
-        self.experimental
-    }
-
-    /// Uma tecla que já o usa nunca fica sem o interruptor na tela.
-    pub fn shows_direct(&self) -> bool {
-        self.experimental || self.profile.settings.keys.iter().any(|k| k.direct)
-    }
-
-    pub fn load_experimental(&mut self, path: PathBuf) {
-        self.experimental = path.exists();
-        self.experimental_path = Some(path);
-    }
-
-    /// Ao desligar, as teclas do perfil ativo voltam ao Rapid Trigger.
-    pub fn set_experimental(&mut self, on: bool) {
-        let used = self.profile.settings.keys.iter().any(|k| k.direct);
-        if !on && used {
-            if !self.can_edit() {
-                return;
-            }
-            self.change(|this| {
-                this.profile.settings.keys.iter_mut().filter(|k| k.direct).for_each(|k| {
-                    k.direct = false;
-                    *k = k.clamped(k.travel());
-                });
-            });
-        }
-        self.experimental = on;
-        // Se não der para guardar, vale até fechar o app.
-        if let Some(path) = &self.experimental_path {
-            let _ = if on {
-                path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(path, "1"))
-            } else {
-                std::fs::remove_file(path)
-            };
-        }
+    /// Menor atuação e menor sensibilidade no firmware conectado.
+    fn least_step(&self) -> Um {
+        self.keyboard_data().map_or(MIN_STEP, |k| k.snapshot.least_step())
     }
 
     pub fn knows_switch(&self, index: u8) -> bool {
@@ -883,11 +846,8 @@ impl Studio {
     pub fn range(&self, field: Field) -> (Um, Um) {
         let travel = self.travel();
         match field {
-            Field::Actuation => (MIN_STEP, travel - MIN_STEP),
-            Field::Press | Field::Release => {
-                let least = self.selection().map(KeySettings::least_sensitivity).max().unwrap_or(MIN_STEP);
-                (least, MAX_SENSITIVITY)
-            }
+            Field::Actuation => (self.least_step(), travel - END_GAP),
+            Field::Press | Field::Release => (self.least_step(), MAX_SENSITIVITY),
             Field::TopDeadzone | Field::BottomDeadzone => (0, MAX_DEADZONE),
             Field::Spacer => {
                 let first = self.profile.settings.keys[0].max_spacer();
@@ -1136,6 +1096,7 @@ impl Studio {
         let Some(edit) = &mut self.edit else {
             if stroke.key == "escape" {
                 self.selected = [false; COUNT];
+                self.pairing = None;
                 cx.notify();
             }
             return;
@@ -1250,6 +1211,7 @@ impl Studio {
         self.file_message = None;
         self.search.clear();
         self.brand_menu = false;
+        self.pairing = None;
         if self.page != page {
             self.motion.leave_page();
             self.motion.restart(Moving::Page, 0.);
@@ -1729,7 +1691,7 @@ pub fn version(v: u16) -> String {
 pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp) {
     let dir = std::path::PathBuf::from(std::env::var("TAC75_CAPTURA").unwrap_or_else(|_| "capturas".into()));
     std::fs::create_dir_all(&dir).expect("pasta das capturas");
-    let scenes: [(&str, fn(&mut Studio)); 30] = [
+    let scenes: [(&str, fn(&mut Studio)); 34] = [
         ("01-rapidas", |s| s.page = Page::Quick),
         ("01b-rapidas-selecao", |s| {
             s.selected = [true; COUNT];
@@ -1741,7 +1703,6 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
             s.set_value(Field::Simulation, 3800);
         }),
         ("03-rapid", |s| {
-            s.experimental = true;
             s.page = Page::Rapid;
             s.change_selected(|k| (k.split, k.release) = (true, 200));
         }),
@@ -1792,14 +1753,13 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
             });
             s.on_event(Event::Depth(48, 2370));
         }),
-        ("09e-proprio-direct", |s| {
+        ("09e-proprio-rapid", |s| {
             s.on_event(Event::Depth(48, 0));
-            s.experimental = true;
             s.go(Page::Rapid);
             s.selected = std::array::from_fn(|i| ["B", "N", "M"].contains(&KEYS[i].label));
             s.change_selected(|k| {
-                (k.rapid_trigger, k.continuous, k.direct, k.split) = (true, true, true, false);
-                (k.actuation, k.press, k.release) = (100, 100, 100);
+                (k.rapid_trigger, k.continuous, k.split) = (true, true, false);
+                (k.actuation, k.press, k.release) = (50, 50, 50);
             });
         }),
         ("10-proprio-calibrando", |s| {
@@ -1835,7 +1795,20 @@ pub async fn capture(window: gpui::WindowHandle<Studio>, cx: &mut gpui::AsyncApp
         }),
         ("15-firmware-gravando", |s| s.on_event(Event::Updating(Step::Sending, 0.45))),
         ("16-firmware-pronto", |s| s.on_event(Event::Updated(device::update::Target::Own, Ok(())))),
-        ("06-planejada", |s| s.go(Page::Advanced)),
+        ("06-planejada", |s| s.go(Page::Gamepad)),
+        ("18-pares-akko", |s| s.go(Page::Advanced)),
+        ("18b-pares-vazio", |s| {
+            s.update = Update::Idle;
+            s.on_event(Event::Connected(Box::new(Snapshot::example_own(Settings::default()))));
+        }),
+        ("18c-pares", |s| {
+            for label in ["A", "D", "W", "S", "←", "→"] {
+                s.pick_for_pair(KEYS.iter().position(|k| k.label == label).unwrap());
+            }
+            s.set_rule(model::Rule::First);
+            s.pair = 0;
+        }),
+        ("18d-pares-segunda", |s| s.pick_for_pair(40)),
         ("17-luz-akko", |s| s.go(Page::Rgb)),
         ("17b-luz", |s| {
             s.update = Update::Idle;

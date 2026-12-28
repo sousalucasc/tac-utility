@@ -4,7 +4,7 @@ mod keycode;
 
 pub use keycode::{binding, keycode};
 
-use model::{KeySettings, Layer, Light, Um, KEYS, SPACER_STEP, SWITCHES};
+use model::{KeySettings, Layer, Light, Rule, Socd, Um, KEYS, SPACER_STEP, SWITCHES};
 
 pub const VID: u16 = 0xAB50;
 pub const PID: u16 = 0xAB75;
@@ -23,14 +23,23 @@ pub const PRESSES: u8 = 1;
 pub const TELLS_PART: u16 = 0x0103;
 /// Primeira versão com a lista completa de switches e o espaçador.
 pub const ALL_SWITCHES: u16 = 0x0104;
-/// Primeira versão com o Direct Trigger.
-pub const DIRECT_TRIGGER: u16 = 0x0106;
 /// Primeira versão com a luz e a trava da tecla Windows.
 pub const LIGHT: u16 = 0x0108;
 /// Primeira versão com o atalho que liga e desliga a luz.
 pub const LIGHT_TOGGLE: u16 = 0x0109;
 /// Primeira versão que aprende o fundo das teclas no uso.
 pub const AUTO_CALIBRATION: u16 = 0x0120;
+/// Primeira versão com os pares de SOCD prontos para usar. As anteriores prendem
+/// uma tecla apertada na troca de perfil.
+pub const SOCD: u16 = 0x0210;
+/// Primeira versão com o modo digitação.
+pub const TYPING: u16 = 0x0220;
+/// Primeira versão em que o app oferece 0,05 mm.
+pub const FINE_STEP: u16 = 0x0220;
+/// Lugares para teclas avançadas em cada perfil, e o tamanho de cada um.
+pub const SLOTS: usize = 16;
+pub const SLOT_SIZE: usize = 12;
+pub type RawSlot = [u8; SLOT_SIZE];
 /// Switches que as versões anteriores conhecem.
 pub const OLD_SWITCHES: u8 = 8;
 
@@ -81,6 +90,16 @@ pub enum Request {
         from: u8,
         keys: Vec<KeySettings>,
     },
+    /// Teclas avançadas, a partir deste lugar.
+    Advanced {
+        profile: u8,
+        slot: u8,
+    },
+    SetAdvanced {
+        profile: u8,
+        slot: u8,
+        raw: RawSlot,
+    },
     Depths {
         from: u8,
     },
@@ -108,6 +127,7 @@ impl Request {
     pub const KEYMAP_CHUNK: usize = KEYCODES;
     pub const ACTUATION_CHUNK: usize = ACTUATIONS;
     pub const DEPTH_CHUNK: usize = DEPTHS;
+    pub const SLOT_CHUNK: usize = 5;
 
     fn id(&self) -> u8 {
         match self {
@@ -131,6 +151,8 @@ impl Request {
             Request::SetKeymap { .. } => 129,
             Request::Actuation { .. } => 130,
             Request::SetActuation { .. } => 131,
+            Request::Advanced { .. } => 132,
+            Request::SetAdvanced { .. } => 133,
         }
     }
 
@@ -153,6 +175,11 @@ impl Request {
                 bytes.extend([*profile, *from, keys.len() as u8]);
                 keys.iter().for_each(|k| bytes.extend(encode_key(k)));
             }
+            Request::Advanced { profile, slot } => bytes.extend([*profile, slot_offset(*slot), 0]),
+            Request::SetAdvanced { profile, slot, raw } => {
+                bytes.extend([*profile, slot_offset(*slot), 0, SLOT_SIZE as u8]);
+                bytes.extend(raw);
+            }
             Request::Depths { from } | Request::Sensors { from } => bytes.push(*from),
             _ => {}
         }
@@ -173,6 +200,7 @@ impl Request {
             Request::Depths { from } | Request::Keymap { from, .. } | Request::Actuation { from, .. } => {
                 reply[63] == *from
             }
+            Request::Advanced { slot, .. } => reply[63] == slot_offset(*slot),
             _ => true,
         }
     }
@@ -183,13 +211,55 @@ pub fn refused(reply: &Reply) -> bool {
     reply[0] == FAILED
 }
 
+fn slot_offset(slot: u8) -> u8 {
+    slot * SLOT_SIZE as u8
+}
+
+/// O que há em um lugar de tecla avançada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    Empty,
+    Socd(Socd),
+    /// Algo que o app não edita, e por isso não mexe.
+    Other,
+}
+
+const NO_TYPE: u8 = 0;
+const SOCD_TYPE: u8 = 1;
+
+/// Os lugares de uma resposta de `Advanced`.
+pub fn raw_slots(r: &Reply) -> [RawSlot; Request::SLOT_CHUNK] {
+    std::array::from_fn(|i| std::array::from_fn(|b| r[2 + i * SLOT_SIZE + b]))
+}
+
+pub fn slot(raw: &RawSlot) -> Slot {
+    let key = |at: u8| (0..KEYS.len()).find(|k| position(*k) == at);
+    match *raw {
+        [_, _, NO_TYPE, ..] => Slot::Empty,
+        // O zero depois da regra é o ponto em que valeriam as duas, que o app não usa.
+        [0, a, SOCD_TYPE, b, rule, 0, ..] if a != b => match (key(a), key(b), Rule::ALL.get(rule as usize)) {
+            (Some(a), Some(b), Some(rule)) => Slot::Socd(Socd { keys: [a, b], rule: *rule }),
+            _ => Slot::Other,
+        },
+        _ => Slot::Other,
+    }
+}
+
+pub fn raw_socd(pair: Option<&Socd>) -> RawSlot {
+    let mut raw = [0; SLOT_SIZE];
+    if let Some(Socd { keys: [a, b], rule }) = pair {
+        raw[1..5].copy_from_slice(&[position(*a), SOCD_TYPE, position(*b), *rule as u8]);
+    }
+    raw
+}
+
 fn encode_key(k: &KeySettings) -> [u8; ACTUATION_SIZE] {
     let release = if k.split { k.release } else { k.press };
     let mut bytes = [0; ACTUATION_SIZE];
     for (at, um) in [k.actuation, k.top_deadzone, k.bottom_deadzone, k.press, release].into_iter().enumerate() {
         bytes[2 * at..2 * at + 2].copy_from_slice(&um.to_le_bytes());
     }
-    bytes[10] = k.rapid_trigger as u8 + k.is_direct() as u8;
+    bytes[10] = k.rapid_trigger as u8;
     bytes[11] = k.continuous as u8;
     bytes[12] = k.switch;
     bytes[13] = (k.spacer / SPACER_STEP) as u8;
@@ -206,8 +276,8 @@ fn decode_key(b: &[u8]) -> Option<KeySettings> {
         press: um(3),
         release: um(4),
         split: um(3) != um(4),
+        // Até a 2.1, 2 era o Direct Trigger. Vale como o Rapid.
         rapid_trigger: (b[10] <= 2).then_some(b[10] > 0)?,
-        direct: b[10] == 2,
         continuous: flag(b[11])?,
         switch: ((b[12] as usize) < SWITCHES.len()).then_some(b[12])?,
         spacer: 0,
@@ -337,7 +407,6 @@ mod tests {
         let k = KeySettings {
             actuation: 1234,
             rapid_trigger: true,
-            direct: true,
             split: true,
             press: 100,
             release: 250,
@@ -353,8 +422,8 @@ mod tests {
         let mut reply = [0; 64];
         reply[1..57].copy_from_slice(&packet[5..61]);
         assert_eq!(actuations(&reply).unwrap(), [k; 4]);
-        assert_eq!(encode_key(&k)[10], 2);
-        assert_eq!(encode_key(&KeySettings { rapid_trigger: false, ..k })[10], 0, "sem o Rapid Trigger, não vale");
+        reply[1 + 10] = 2;
+        assert_eq!(actuations(&reply).unwrap(), [k; 4], "era o Direct Trigger");
         reply[1 + 13] = 255;
         assert_eq!(actuations(&reply).unwrap()[0].spacer, 0);
         reply[1 + 12] = 200;
@@ -398,6 +467,26 @@ mod tests {
         assert!(Request::Depths { from: 31 }.same_part(&reply));
         assert!(!Request::Depths { from: 62 }.same_part(&reply));
         assert!(Request::Profile.same_part(&reply));
+    }
+
+    #[test]
+    fn par_vai_e_volta() {
+        for (n, rule) in Rule::ALL.into_iter().enumerate() {
+            let pair = Socd { keys: [3, 70], rule };
+            let raw = raw_socd(Some(&pair));
+            assert_eq!(raw[..6], [0, position(3), 1, position(70), n as u8, 0]);
+            assert_eq!(slot(&raw), Slot::Socd(pair));
+        }
+        assert_eq!(slot(&raw_socd(None)), Slot::Empty);
+        // Outra função, outra camada e uma posição sem tecla ficam como estão.
+        let empty = (0..POSITIONS as u8).find(|p| (0..KEYS.len()).all(|k| position(k) != *p)).unwrap();
+        for raw in [[0, 1, 2, 5, 0, 0], [1, 1, 1, 5, 0, 0], [0, 1, 1, empty, 0, 0], [0, 1, 1, 5, 9, 0]] {
+            let mut full = [0; SLOT_SIZE];
+            full[..6].copy_from_slice(&raw);
+            assert_eq!(slot(&full), Slot::Other, "{raw:?}");
+        }
+        let request = Request::SetAdvanced { profile: 2, slot: 15, raw: [7; SLOT_SIZE] };
+        assert_eq!(request.encode()[..7], [0, 133, 2, 180, 0, 12, 7]);
     }
 
     #[test]

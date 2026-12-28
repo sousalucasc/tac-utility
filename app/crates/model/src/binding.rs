@@ -45,6 +45,8 @@ impl Binding {
     pub const WIN_LOCK: Binding = b(10, 3, 0, 0);
     /// Liga e desliga a luz. Só existe no firmware próprio.
     pub const LIGHT_TOGGLE: Binding = b(0xFE, 1, 0, 0);
+    /// Modo digitação: sem Rapid Trigger e sem SOCD. Só existe no firmware próprio.
+    pub const TYPING: Binding = b(0xFE, 2, 0, 0);
 
     pub const fn profile(index: u8) -> Self {
         b(8, 0, 4, index)
@@ -264,6 +266,7 @@ pub const CATALOG: &[(&str, &[(&str, Binding)])] = &[
             ("Perfil 4", Binding::profile(3)),
             ("Trava Win", Binding::WIN_LOCK),
             ("WASD", b(10, 10, 0, 0)),
+            ("Digitar", Binding::TYPING),
             ("Luz", Binding::LIGHT_TOGGLE),
             ("Luz +", b(13, 2, 1, 0)),
             ("Luz -", b(13, 2, 2, 0)),

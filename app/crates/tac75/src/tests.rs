@@ -7,7 +7,7 @@ use device::{
     Command, Event, LinkError, Problem, Snapshot, Stage, WriteError, Writer,
 };
 use gpui::{point, px, size, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext};
-use model::{Binding, KeySettings, Layer, Light, Settings, KEYS};
+use model::{Binding, KeySettings, Layer, Light, Rule, Settings, KEYS};
 
 use crate::{
     lang::{self, Lang},
@@ -88,13 +88,13 @@ fn arraste_muda_so_a_selecao_e_desfaz_de_uma_vez(cx: &mut TestAppContext) {
     let path = [0.4, 0.3, 0.2, 0.0].map(|r| on_track(&studio, cx, Field::Actuation, r));
     drag(cx, &path);
     studio.read_with(cx, |s, _| {
-        assert_eq!(s.profile.settings.keys[index("D")].actuation, 100);
+        assert_eq!(s.profile.settings.keys[index("D")].actuation, 50);
         assert_eq!(s.profile.settings.keys[index("F")].actuation, 1600);
     });
     cx.simulate_keystrokes("ctrl-z");
     studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 1600));
     cx.simulate_keystrokes("ctrl-y");
-    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 100));
+    studio.read_with(cx, |s, _| assert_eq!(s.profile.settings.keys[index("D")].actuation, 50));
 }
 
 #[gpui::test]
@@ -864,88 +864,31 @@ fn volta_para_a_akko_por_um_botao(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn direct_trigger_liga_no_teclado_e_volta_ao_minimo(cx: &mut TestAppContext) {
+fn minimo_acompanha_o_firmware(cx: &mut TestAppContext) {
     let (studio, commands, cx) = connected_own(cx);
-    cx.simulate_resize(size(px(1440.), px(1200.)));
     let d = index("D");
-    click(cx, key("D"));
-    studio.update(cx, |s, _| s.set_experimental(true));
-    // `go` também redesenha a tela.
-    let press = |cx: &mut VisualTestContext| {
-        go(&studio, cx, Page::Rapid);
-        let button = cx.debug_bounds("direct").expect("interruptor").center();
-        click(cx, button);
-    };
-    press(cx);
-    assert!(commands.try_recv().is_err(), "sem o Rapid Trigger, não liga");
-    studio.update(cx, |s, _| s.change_selected(|k| k.set_rapid_trigger(true)));
-    assert!(!applied(&commands).1[d].is_direct());
-    press(cx);
-    assert!(applied(&commands).1[d].is_direct());
-    studio.update(cx, |s, _| {
-        s.change_selected(|k| (k.press, k.release) = (10, 10));
-    });
-    assert_eq!(applied(&commands).1[d].press, 50);
-    press(cx);
-    let k = applied(&commands).1[d];
-    assert_eq!((k.is_direct(), k.press), (false, 100));
-
     let mut old = own();
-    old.version = 0x0105;
-    studio.update(cx, |s, _| {
-        s.on_event(Event::Disconnected(Problem::Link(LinkError::Lost)));
-        s.on_event(Event::Connected(old));
-        s.change_selected(|k| k.set_rapid_trigger(true));
-    });
-    applied(&commands);
-    press(cx);
-    assert!(commands.try_recv().is_err(), "a 1.05 não conhece");
-}
-
-#[gpui::test]
-fn direct_trigger_so_aparece_com_a_opcao_experimental(cx: &mut TestAppContext) {
-    let (studio, commands, cx) = connected_own(cx);
-    let dir = std::env::temp_dir().join(format!("tac75-experimental-{}", std::process::id()));
-    let file = dir.join("direct.txt");
-    let d = index("D");
-    studio.update(cx, |s, _| {
-        s.load_experimental(file.clone());
-        s.selected[d] = true;
-        s.change_selected(|k| k.set_rapid_trigger(true));
-    });
-    applied(&commands);
-    go(&studio, cx, Page::Rapid);
-    assert!(cx.debug_bounds("direct").is_none(), "desligada por padrão");
-
-    let flip = |cx: &mut VisualTestContext| {
-        go(&studio, cx, Page::General);
-        let button = cx.debug_bounds("experimental").expect("opção").center();
-        click(cx, button);
-    };
-    flip(cx);
-    assert!(commands.try_recv().is_err(), "a opção não mexe no teclado");
-    go(&studio, cx, Page::Rapid);
-    let button = cx.debug_bounds("direct").expect("interruptor").center();
-    click(cx, button);
-    assert!(applied(&commands).1[d].is_direct());
-    studio.update(cx, |s, _| {
-        s.load_experimental(file.clone());
-        assert!(s.is_experimental(), "fica guardada");
-    });
-
-    // Desligar não pode deixar uma tecla usando o que sumiu da tela.
-    flip(cx);
-    assert!(!applied(&commands).1[d].direct);
-    go(&studio, cx, Page::Rapid);
-    assert!(cx.debug_bounds("direct").is_none());
-    studio.update(cx, |s, _| {
-        s.load_experimental(file);
-        assert!(!s.is_experimental());
-        // Um perfil que já usa mostra o interruptor assim mesmo.
-        s.profile.settings.keys[d].direct = true;
-        assert!(s.shows_direct());
-    });
-    std::fs::remove_dir_all(dir).unwrap();
+    old.version = 0x0210;
+    for (source, least) in [(own(), 50), (old, 100), (snapshot(), 100)] {
+        studio.update(cx, |s, _| {
+            s.on_event(Event::Disconnected(Problem::Link(LinkError::Lost)));
+            s.on_event(Event::Connected(source));
+        });
+        while commands.try_recv().is_ok() {}
+        studio.update(cx, |s, _| {
+            s.selected = std::array::from_fn(|i| i == d);
+            s.change_selected(|k| k.set_rapid_trigger(true));
+        });
+        for (page, field) in [(Page::Actuation, Field::Actuation), (Page::Rapid, Field::Press)] {
+            go(&studio, cx, page);
+            let path = [0.5, 0.0].map(|r| on_track(&studio, cx, field, r));
+            drag(cx, &path);
+        }
+        studio.read_with(cx, |s, _| {
+            let k = &s.profile.settings.keys[d];
+            assert_eq!((k.actuation, k.press, k.release), (least, least, least));
+        });
+    }
 }
 
 /// Se algo nunca parasse, o app redesenharia para sempre, até durante o jogo.
@@ -995,6 +938,60 @@ fn continuo_liga_direto_nas_configuracoes_rapidas(cx: &mut TestAppContext) {
     assert!(applied(&commands).1[d].continuous);
 }
 
+/// Pares do próximo pedido, pelo nome das teclas.
+fn sent_pairs(commands: &Receiver<Command>) -> Vec<(String, Rule)> {
+    let Ok(Command::Apply { settings, .. }) = commands.try_recv() else { panic!("devia gravar") };
+    settings.socd.iter().map(|p| (p.keys.map(|k| KEYS[k].label).join("+"), p.rule)).collect()
+}
+
+#[gpui::test]
+fn snap_tap_por_cliques(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    go(&studio, cx, Page::Advanced);
+    let press = |cx: &mut VisualTestContext, id: &'static str| {
+        let at = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}")).center();
+        click(cx, at);
+    };
+    click(cx, key("Q"));
+    assert!(commands.try_recv().is_err(), "uma tecla só não é um par");
+    click(cx, key("Q"));
+    click(cx, key("A"));
+    click(cx, key("D"));
+    assert_eq!(sent_pairs(&commands), [("A+D".to_string(), Rule::Last)]);
+    // O botão completa o que falta, sem repetir A e D.
+    press(cx, "par-wasd");
+    let both = |a, w| vec![("A+D".to_string(), a), ("W+S".to_string(), w)];
+    assert_eq!(sent_pairs(&commands), both(Rule::Last, Rule::Last));
+    press(cx, "par-wasd");
+    assert!(commands.try_recv().is_err(), "nada mais a criar");
+    // Clicar em uma tecla de um par escolhe o par dela, e a regra muda só nele.
+    press(cx, "regra-4");
+    assert_eq!(sent_pairs(&commands), both(Rule::Last, Rule::Deepest));
+    click(cx, key("D"));
+    press(cx, "regra-1");
+    assert_eq!(sent_pairs(&commands), both(Rule::First, Rule::Deepest));
+    press(cx, "tirar-0");
+    assert_eq!(sent_pairs(&commands), [("W+S".to_string(), Rule::Deepest)]);
+    studio.read_with(cx, |s, _| assert!(s.in_chosen_pair(index("W"))));
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(sent_pairs(&commands), both(Rule::First, Rule::Deepest));
+}
+
+#[gpui::test]
+fn snap_tap_so_com_firmware_que_sabe(cx: &mut TestAppContext) {
+    let (studio, commands, cx) = connected_own(cx);
+    let mut old = own();
+    old.version = 0x0200;
+    for source in [snapshot(), old] {
+        studio.update(cx, |s, _| s.on_event(Event::Connected(source)));
+        go(&studio, cx, Page::Advanced);
+        click(cx, key("A"));
+        click(cx, key("D"));
+        assert!(commands.try_recv().is_err());
+        assert!(cx.debug_bounds("par-wasd").is_none());
+    }
+}
+
 /// `lang::check` acusa qualquer texto em português que chegue a estas telas.
 #[gpui::test]
 fn todas_as_telas_tem_ingles(cx: &mut TestAppContext) {
@@ -1037,7 +1034,7 @@ fn todas_as_telas_tem_ingles(cx: &mut TestAppContext) {
                     s.remapping = (chosen > 0).then_some(index("Espaço"));
                     s.layer = if chosen == 1 { Layer::Fn } else { Layer::Main };
                     s.brand_menu = chosen == 1;
-                    s.set_experimental(chosen != 1);
+                    s.pairing = (chosen == 1).then_some(0);
                     s.change_selected(|k| (k.rapid_trigger, k.split) = (true, chosen == 1));
                 });
                 go(&studio, cx, page);
@@ -1311,4 +1308,9 @@ fn luz_so_com_firmware_que_sabe(cx: &mut TestAppContext) {
     assert!(old.supports(Binding::WIN_LOCK) && !old.supports(Binding::LIGHT_TOGGLE));
     assert!(own().supports(Binding::LIGHT_TOGGLE) && !snapshot().supports(Binding::LIGHT_TOGGLE));
     assert_eq!(own().factory(Layer::Fn)[index("L")], Binding::LIGHT_TOGGLE);
+    // O modo digitação só na 2.2.
+    old.version = 0x0210;
+    assert!(!old.supports(Binding::TYPING) && !snapshot().supports(Binding::TYPING));
+    assert_eq!(old.factory(Layer::Fn)[index("R-Ctrl")], Binding::NONE);
+    assert_eq!(own().factory(Layer::Fn)[index("R-Ctrl")], Binding::TYPING);
 }

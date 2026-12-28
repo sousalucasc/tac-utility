@@ -128,7 +128,6 @@ fn read_akko(link: &mut impl Link) -> Result<Option<Snapshot>, LinkError> {
         KeySettings {
             actuation: um(actuation[slot]),
             rapid_trigger: mode[slot] & RAPID_TRIGGER != 0,
-            direct: false,
             split: press[slot] != release[slot],
             press: um(press[slot]),
             release: um(release[slot]),
@@ -146,7 +145,8 @@ fn read_akko(link: &mut impl Link) -> Result<Option<Snapshot>, LinkError> {
         version: identity.version,
         profile,
         polling_hz,
-        settings: Settings { keys, main, fn_layer },
+        settings: Settings { keys, main, fn_layer, socd: Vec::new() },
+        slots: Vec::new(),
         light: None,
         auto_calibration: None,
         firmware: Firmware::Akko(Akko {

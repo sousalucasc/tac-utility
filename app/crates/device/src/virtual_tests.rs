@@ -12,7 +12,7 @@ use std::{
 };
 
 use futures_channel::mpsc::UnboundedReceiver;
-use model::{Binding, KeySettings, Layer, Light, Settings, KEYS};
+use model::{Binding, KeySettings, Layer, Light, Rule, Settings, Socd, KEYS};
 use proto_hmk::{position, Reply, Request};
 
 use crate::{
@@ -326,8 +326,7 @@ fn grava_no_perfil_ativo_e_sobrevive_ao_desligar() {
     for (i, k) in target.keys.iter_mut().enumerate() {
         k.actuation = 300 + 10 * i as u16;
         k.set_rapid_trigger(i % 2 == 0);
-        k.direct = i % 4 == 0;
-        (k.press, k.release, k.split) = (100, 150 + i as u16, true);
+        (k.press, k.release, k.split) = (50, 150 + i as u16, true);
         k.continuous = i % 3 == 0;
         k.set_switch((i % model::SWITCHES.len()) as u8, 50 * (i as u16 % 4));
     }
@@ -345,6 +344,42 @@ fn grava_no_perfil_ativo_e_sobrevive_ao_desligar() {
     assert!(after.settings.same_as(&target));
     Own::new(board.clone()).select(0);
     assert!(board.read().settings.same_as(&first.settings), "o perfil 1 não mudou");
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn pares_de_socd_no_teclado() {
+    let board = Virtual::new();
+    // Uma função que o app não edita ocupa o segundo lugar.
+    let mut other = [0; proto_hmk::SLOT_SIZE];
+    other[..5].copy_from_slice(&[0, position(key("Caps")), 4, 7, 200]);
+    let foreign = Request::SetAdvanced { profile: 0, slot: 1, raw: other };
+    assert!(foreign.accepted(&board.talk(b'X', &foreign.encode()[1..])));
+
+    let (mut app, first) = App::open(&board, "socd");
+    assert!(first.has_socd() && first.settings.socd.is_empty());
+    // Dezesseis lugares, um deles ocupado.
+    let pairs: Vec<Socd> = (0..15).map(|n| Socd { keys: [2 * n, 2 * n + 1], rule: Rule::ALL[n % 5] }).collect();
+    let target = Settings { socd: pairs.clone(), ..first.settings.clone() };
+    assert_eq!(app.apply(1, &target).expect("grava os pares").settings.socd, pairs);
+    let mut many = target.clone();
+    many.socd.push(Socd { keys: [40, 41], rule: Rule::Last });
+    assert_eq!(app.apply(2, &many), Err(WriteError::Invalid), "não cabe");
+    let mut twice = first.settings.clone();
+    twice.socd = vec![pairs[0], Socd { keys: [0, 9], rule: Rule::Last }];
+    assert_eq!(app.apply(3, &twice), Err(WriteError::Invalid), "a mesma tecla em dois");
+
+    // Tirar o do meio, e o que sobra continua depois de desligar.
+    let mut fewer = target.clone();
+    fewer.socd.remove(7);
+    assert_eq!(app.apply(4, &fewer).unwrap().settings.socd, fewer.socd);
+    drop(app);
+    board.power_cycle();
+    let after = board.read();
+    assert!(after.settings.same_as(&fewer));
+    assert_eq!(after.slots[1], other, "a outra função não mudou");
+    Own::new(board.clone()).select(1);
+    assert!(board.read().settings.socd.is_empty(), "só neste perfil");
 }
 
 #[test]
@@ -726,6 +761,28 @@ fn luz_mostra_no_arraste_e_grava_ao_soltar() {
     drop(app);
     board.power_cycle();
     assert_eq!(board.read().light, Some(color(21)), "vale a última gravada");
+}
+
+#[test]
+#[ignore = "usa o firmware compilado"]
+fn modo_digitacao_nao_muda_o_perfil() {
+    let board = Virtual::new();
+    let (mut app, first) = App::open(&board, "digitacao");
+    assert_eq!(first.settings.map(Layer::Fn)[key("R-Ctrl")], Binding::TYPING);
+    let mut target = first.settings.clone();
+    target.keys[key("B")].set_rapid_trigger(true);
+    target.socd = vec![Socd { keys: [key("A"), key("D")], rule: Rule::Last }];
+    app.apply(1, &target).expect("grava");
+    board.hold("Fn", 600);
+    board.wait(20);
+    board.press("R-Ctrl", 600, 600);
+    board.hold("Fn", 0);
+    board.wait(20);
+    // Com o modo ligado, o app lê e grava o perfil como sempre.
+    assert!(board.read().settings.same_as(&target));
+    target.keys[key("B")].press = 300;
+    target.keys[key("B")].release = 300;
+    assert!(app.apply(2, &target).expect("grava").settings.same_as(&target));
 }
 
 #[test]

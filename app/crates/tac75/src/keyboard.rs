@@ -59,6 +59,7 @@ impl Studio {
         let remapping = self.page == Page::Remap;
         let selected = match self.page {
             Page::Remap => self.remapping == Some(index),
+            Page::Advanced => self.in_chosen_pair(index),
             _ => self.selecting() && self.selected[index],
         };
         // Na camada Fn, uma tecla sem ação própria repete a principal.
@@ -73,6 +74,7 @@ impl Studio {
             Page::Rgb => lit_key(self.light.now),
             Page::Calibration if calibrated => t::success().opacity(0.45),
             Page::Remap if self.is_remapped(self.layer, index) => t::key_value(),
+            Page::Advanced if self.profile.settings.pair_of(index).is_some() => t::key_value(),
             _ => t::key_fill(),
         };
         let chosen = self.motion.ease(Moving::Key(index), selected as u8 as f32);
@@ -138,6 +140,11 @@ impl Studio {
                         cx.notify();
                         return;
                     }
+                    if this.page == Page::Advanced {
+                        this.pick_for_pair(index);
+                        cx.notify();
+                        return;
+                    }
                     if !this.selecting() {
                         return;
                     }
@@ -182,6 +189,10 @@ impl Studio {
             _ if self.page == Page::Remap && self.remapping.is_none() => {
                 (tr("ESCOLHA UMA TECLA PARA REMAPEAR").to_string(), t::text())
             }
+            _ if self.page == Page::Advanced && self.has_socd() => match self.pairing {
+                None => (tr("CLIQUE EM DUAS TECLAS PARA FORMAR UM PAR").to_string(), t::text()),
+                Some(_) => (tr("AGORA CLIQUE NA OUTRA TECLA DO PAR").to_string(), t::accent()),
+            },
             _ if !self.selecting() => (" ".to_string(), t::text()),
             (_, 0) if self.page == Page::Switches => {
                 (tr("PARA AJUSTAR OS SWITCHES, SELECIONE ALGUMAS TECLAS PRIMEIRO").to_string(), t::text())

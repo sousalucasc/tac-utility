@@ -5,6 +5,7 @@ pub mod engine;
 pub mod history;
 pub mod layout;
 pub mod light;
+pub mod socd;
 mod switches;
 
 pub use binding::{Binding, Layer, Map, CATALOG};
@@ -12,6 +13,7 @@ pub use engine::KeyEngine;
 pub use history::History;
 pub use layout::{Key, KEYS};
 pub use light::Light;
+pub use socd::{Rule, Socd, MAX_SOCD};
 pub use switches::{LISTED, SWITCHES};
 
 pub type Um = u16;
@@ -20,8 +22,6 @@ pub type Um = u16;
 pub struct KeySettings {
     pub actuation: Um,
     pub rapid_trigger: bool,
-    /// Direct Trigger: reage à velocidade do dedo. Só vale com o Rapid Trigger.
-    pub direct: bool,
     /// Quando falso, `release` acompanha `press`.
     pub split: bool,
     pub press: Um,
@@ -40,7 +40,6 @@ impl Default for KeySettings {
         KeySettings {
             actuation: 1600,
             rapid_trigger: false,
-            direct: false,
             split: false,
             press: 400,
             release: 400,
@@ -53,9 +52,12 @@ impl Default for KeySettings {
     }
 }
 
-pub const MIN_STEP: Um = 100;
-/// Menor sensibilidade com o Direct Trigger.
-pub const DIRECT_STEP: Um = 50;
+/// Menor atuação e menor sensibilidade.
+pub const MIN_STEP: Um = 50;
+/// O mesmo, nos firmwares que ainda suavizavam mais: o da Akko e o nosso até a 2.1.
+pub const OLD_MIN_STEP: Um = 100;
+/// Quanto a atuação fica, no mínimo, antes da folga do fundo.
+pub const END_GAP: Um = 100;
 pub const MAX_SENSITIVITY: Um = 2350;
 pub const MAX_DEADZONE: Um = 1000;
 pub const SPACER_STEP: Um = 50;
@@ -89,11 +91,11 @@ impl KeySettings {
         self.bottom_deadzone = self.bottom_deadzone.min(MAX_DEADZONE);
         let min = self.top_deadzone.max(MIN_STEP);
         // Dentro da folga do fundo a posição não muda mais: a atuação fica antes.
-        let max = travel - self.bottom_deadzone - MIN_STEP;
+        let max = travel - self.bottom_deadzone - END_GAP;
         self.actuation = self.actuation.clamp(min, max);
         // Com o Rapid Trigger desligado, a sensibilidade guardada não muda.
         if self.rapid_trigger {
-            let (least, limit) = (self.least_sensitivity(), MAX_SENSITIVITY.min(max));
+            let (least, limit) = (MIN_STEP, MAX_SENSITIVITY.min(max));
             self.press = self.press.clamp(least, limit);
             self.release = if self.split { self.release.clamp(least, limit) } else { self.press };
         }
@@ -110,23 +112,11 @@ impl KeySettings {
         }
     }
 
-    pub fn is_direct(&self) -> bool {
-        self.rapid_trigger && self.direct
-    }
-
-    pub fn least_sensitivity(&self) -> Um {
-        if self.is_direct() {
-            DIRECT_STEP
-        } else {
-            MIN_STEP
-        }
-    }
-
     /// Mesmo ajuste para o teclado, ainda que o app o mostre de outro jeito.
     pub fn same_as(&self, other: &Self) -> bool {
         let plain = |k: &Self| {
             let release = if k.split { k.release } else { k.press };
-            KeySettings { split: release != k.press, release, direct: k.is_direct(), ..*k }
+            KeySettings { split: release != k.press, release, ..*k }
         };
         plain(self) == plain(other)
     }
@@ -140,6 +130,8 @@ pub struct Settings {
     pub keys: Keys,
     pub main: Map,
     pub fn_layer: Map,
+    /// Só na camada principal.
+    pub socd: Vec<Socd>,
 }
 
 impl Default for Settings {
@@ -148,6 +140,7 @@ impl Default for Settings {
             keys: [KeySettings::default(); KEYS.len()],
             main: *Layer::Main.defaults(),
             fn_layer: *Layer::Fn.defaults(),
+            socd: Vec::new(),
         }
     }
 }
@@ -167,8 +160,14 @@ impl Settings {
         }
     }
 
+    /// O par em que a tecla está.
+    pub fn pair_of(&self, key: usize) -> Option<usize> {
+        self.socd.iter().position(|p| p.keys.contains(&key))
+    }
+
     pub fn same_as(&self, other: &Self) -> bool {
         self.main == other.main
+            && self.socd == other.socd
             && self.fn_layer == other.fn_layer
             && self.keys.iter().zip(&other.keys).all(|(a, b)| a.same_as(b))
     }
@@ -243,13 +242,10 @@ mod tests {
     }
 
     #[test]
-    fn direct_trigger_desce_mais_e_so_vale_com_o_rapid() {
-        let mut s = KeySettings { rapid_trigger: true, direct: true, press: 10, ..Default::default() };
-        assert_eq!(s.clamped(4000).press, 50);
-        s.direct = false;
-        assert_eq!(s.clamped(4000).press, 100, "sem ele, volta ao mínimo de antes");
-        let off = KeySettings { direct: true, ..Default::default() };
-        assert!(!off.is_direct() && off.same_as(&KeySettings::default()));
+    fn sensibilidade_e_atuacao_vao_ate_cinco_centesimos() {
+        let s = KeySettings { rapid_trigger: true, actuation: 10, press: 10, ..Default::default() };
+        let s = s.clamped(4000);
+        assert_eq!((s.actuation, s.press, s.release), (50, 50, 50));
     }
 
     #[test]

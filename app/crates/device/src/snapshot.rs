@@ -1,5 +1,9 @@
-use model::{Binding, Layer, Light, Map, Settings, Um, GENERIC_SWITCH, KEYS, SWITCHES};
+use model::{
+    socd::without_repeats, Binding, Layer, Light, Map, Settings, Um, GENERIC_SWITCH, KEYS, MIN_STEP, OLD_MIN_STEP,
+    SWITCHES,
+};
 use proto_akko::{Options, ProfileIndex};
+use proto_hmk::{RawSlot, SLOTS, SLOT_SIZE};
 
 use crate::{akko, own, Keyboard, Problem};
 
@@ -20,6 +24,9 @@ pub struct Snapshot {
     /// Aprende o fundo das teclas no uso? `None` se o firmware não souber.
     pub auto_calibration: Option<bool>,
     pub firmware: Firmware,
+    /// Lugares das teclas avançadas como vieram, para não perder o que o app não
+    /// edita. Vazio se o firmware não tiver os pares de SOCD.
+    pub slots: Vec<RawSlot>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,13 +68,25 @@ impl Snapshot {
         self.is_own() && self.version >= proto_hmk::ALL_SWITCHES
     }
 
-    pub fn has_direct(&self) -> bool {
-        self.is_own() && self.version >= proto_hmk::DIRECT_TRIGGER
+    /// Menor atuação e menor sensibilidade que o app oferece neste firmware.
+    pub fn least_step(&self) -> Um {
+        if self.is_own() && self.version >= proto_hmk::FINE_STEP {
+            MIN_STEP
+        } else {
+            OLD_MIN_STEP
+        }
+    }
+
+    pub fn has_socd(&self) -> bool {
+        self.is_own() && self.version >= proto_hmk::SOCD
     }
 
     /// Quantas gravações faltam para chegar em `target`. `None` se algum valor
     /// não for aceitável.
     pub fn changes_to(&self, target: &Settings) -> Option<usize> {
+        if !target.socd.is_empty() && !self.has_socd() {
+            return None;
+        }
         match &self.firmware {
             Firmware::Akko(akko) => Some(akko::changes(self, akko, target)?.iter().map(Vec::len).sum()),
             Firmware::Own { .. } => Some(own::changes(self, target)?.len()),
@@ -82,20 +101,22 @@ impl Snapshot {
         let since = match binding {
             Binding::LIGHT_TOGGLE => proto_hmk::LIGHT_TOGGLE,
             Binding::WIN_LOCK => proto_hmk::LIGHT,
+            Binding::TYPING => proto_hmk::TYPING,
             _ => 0,
         };
         match self.is_own() {
             true => self.version >= since && own::supports(binding),
-            false => binding != Binding::LIGHT_TOGGLE,
+            false => ![Binding::LIGHT_TOGGLE, Binding::TYPING].contains(&binding),
         }
     }
 
     /// Mapa de fábrica neste firmware.
     pub fn factory(&self, layer: Layer) -> Map {
         let mut map = layer.defaults().map(|b| if self.supports(b) { b } else { Binding::NONE });
-        if layer == Layer::Fn && self.supports(Binding::LIGHT_TOGGLE) {
-            let l = KEYS.iter().position(|k| k.label == "L").unwrap();
-            map[l] = Binding::LIGHT_TOGGLE;
+        for (label, binding) in [("L", Binding::LIGHT_TOGGLE), ("R-Ctrl", Binding::TYPING)] {
+            if layer == Layer::Fn && self.supports(binding) {
+                map[KEYS.iter().position(|k| k.label == label).unwrap()] = binding;
+            }
         }
         map
     }
@@ -114,10 +135,12 @@ impl Snapshot {
                 }
             }
         }
+        settings.socd = if self.has_socd() { without_repeats(&settings.socd) } else { Vec::new() };
         for key in &mut settings.keys {
-            if !self.has_direct() && key.direct {
-                key.direct = false;
-                *key = key.clamped(key.travel());
+            let least = self.least_step();
+            key.actuation = key.actuation.max(least);
+            if key.rapid_trigger {
+                (key.press, key.release) = (key.press.max(least), key.release.max(least));
             }
             if self.is_own() {
                 let known = self.all_switches() || key.switch < proto_hmk::OLD_SWITCHES;
@@ -133,6 +156,7 @@ impl Snapshot {
     /// Estado de exemplo para testes de interface, com o firmware original.
     pub fn example(mut settings: Settings) -> Self {
         settings.keys.iter_mut().for_each(|k| k.switch = GENERIC_SWITCH);
+        settings.socd.clear();
         Snapshot {
             version: 0x0503,
             profile: ProfileIndex::new(0).unwrap(),
@@ -144,6 +168,7 @@ impl Snapshot {
                 modes: settings.keys.map(|k| if k.rapid_trigger { RAPID_TRIGGER } else { 0 }),
                 switch: Some(0),
             }),
+            slots: Vec::new(),
             settings,
         }
     }
@@ -154,7 +179,10 @@ impl Snapshot {
         let version = crate::update::Image::OWN_VERSION;
         let light = Some(Light::OFF);
         let auto_calibration = Some(false);
-        let mut snapshot = Snapshot { version, firmware, light, auto_calibration, ..Self::example(settings.clone()) };
+        let mut slots = vec![[0; SLOT_SIZE]; SLOTS];
+        slots.iter_mut().zip(&settings.socd).for_each(|(slot, pair)| *slot = proto_hmk::raw_socd(Some(pair)));
+        let akko = Self::example(settings.clone());
+        let mut snapshot = Snapshot { version, firmware, light, auto_calibration, slots, ..akko };
         snapshot.settings = snapshot.accept(settings);
         snapshot
     }

@@ -4,7 +4,7 @@ use std::{collections::VecDeque, thread::sleep, time::Duration};
 
 use model::{Binding, KeySettings, Layer, Light, Map, Settings, Um, KEYS};
 use proto_akko::ProfileIndex;
-use proto_hmk::{position, Reply, Request, POSITIONS};
+use proto_hmk::{position, RawSlot, Reply, Request, Slot, POSITIONS, SLOTS};
 
 use crate::{
     keyboard::{Calibrate, KeyEvent, Keyboard},
@@ -107,6 +107,19 @@ impl<X: Exchange> Own<X> {
             all.extend(keys.into_iter().take(left));
         }
         Ok(Some(all))
+    }
+
+    /// Vazio nas versões sem os pares de SOCD.
+    fn slots(&mut self, version: u16, profile: u8) -> Result<Option<Vec<RawSlot>>, LinkError> {
+        let mut slots = Vec::new();
+        while version >= proto_hmk::SOCD && slots.len() < SLOTS {
+            let Some(reply) = self.ask(Request::Advanced { profile, slot: slots.len() as u8 })? else {
+                return Ok(None);
+            };
+            // Depois do último a resposta traz lixo.
+            slots.extend(proto_hmk::raw_slots(&reply).into_iter().take(SLOTS - slots.len()));
+        }
+        Ok(Some(slots))
     }
 
     fn poll(&mut self, known: &Snapshot) -> Result<(), LinkError> {
@@ -213,7 +226,23 @@ pub(crate) fn changes(now: &Snapshot, target: &Settings) -> Option<Vec<Request>>
             keycodes,
         }));
     }
+    requests.extend(socd_changes(now, target)?);
     Some(requests)
+}
+
+/// Os pares ocupam, em ordem, os lugares que não têm outra função.
+fn socd_changes(now: &Snapshot, target: &Settings) -> Option<Vec<Request>> {
+    if now.settings.socd == target.socd {
+        return Some(Vec::new());
+    }
+    let free: Vec<usize> = (0..now.slots.len()).filter(|at| proto_hmk::slot(&now.slots[*at]) != Slot::Other).collect();
+    if target.socd.len() > free.len() || model::socd::without_repeats(&target.socd) != target.socd {
+        return None;
+    }
+    let profile = now.profile.get();
+    let wanted = free.into_iter().enumerate().map(|(n, at)| (at, proto_hmk::raw_socd(target.socd.get(n))));
+    let changed = wanted.filter(|(at, raw)| proto_hmk::slot(&now.slots[*at]) != proto_hmk::slot(raw));
+    Some(changed.map(|(at, raw)| Request::SetAdvanced { profile, slot: at as u8, raw }).collect())
 }
 
 impl<X: Exchange> Keyboard for Own<X> {
@@ -229,7 +258,17 @@ impl<X: Exchange> Keyboard for Own<X> {
         else {
             return Ok(None);
         };
-        let settings = Settings { keys: std::array::from_fn(|k| keys[position(k) as usize]), main, fn_layer };
+        let Some(slots) = self.slots(identity.version, at)? else { return Ok(None) };
+        let socd = slots.iter().filter_map(|raw| match proto_hmk::slot(raw) {
+            Slot::Socd(pair) => Some(pair),
+            _ => None,
+        });
+        let settings = Settings {
+            keys: std::array::from_fn(|k| keys[position(k) as usize]),
+            main,
+            fn_layer,
+            socd: socd.collect(),
+        };
         let light = self.light(identity.version)?;
         // Um atalho do teclado pode ter trocado o perfil no meio.
         if self.profile()? != Some(profile) {
@@ -244,6 +283,7 @@ impl<X: Exchange> Keyboard for Own<X> {
             auto_calibration: (identity.version >= proto_hmk::AUTO_CALIBRATION)
                 .then(|| proto_hmk::auto_calibration(proto_hmk::options(&options))),
             firmware: Firmware::Own { confirmed: identity.confirmed },
+            slots,
         }))
     }
 

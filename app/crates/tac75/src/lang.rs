@@ -182,6 +182,32 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("1 TECLA SELECIONADA", "1 KEY SELECTED"),
     ("{} TECLAS SELECIONADAS", "{} KEYS SELECTED"),
 
+    // Modo digitação
+    ("Fn + {} liga o modo digitação: sem Rapid Trigger nem Snap Tap até você apertar de novo. O LED do Scroll Lock acende.", "Fn + {} turns on typing mode: no Rapid Trigger or Snap Tap until you press it again. The Scroll Lock LED lights up."),
+
+    // Teclas avançadas
+    ("CLIQUE EM DUAS TECLAS PARA FORMAR UM PAR", "CLICK TWO KEYS TO MAKE A PAIR"),
+    ("AGORA CLIQUE NA OUTRA TECLA DO PAR", "NOW CLICK THE OTHER KEY OF THE PAIR"),
+    ("SOCD é o nome disso nos jogos e em outros teclados. Vale na camada principal, em cada perfil.", "Games and other keyboards call this SOCD. It works on the main layer, separately in each profile."),
+    ("Junta duas teclas opostas, como A e D. Com as duas apertadas, o teclado envia só uma, e você muda de lado sem precisar soltar a primeira.", "Links two opposite keys, like A and D. With both held, the keyboard sends only one, so you can change direction without releasing the first."),
+    ("Precisa do firmware 2.20. Atualize na tela Firmware.", "Needs firmware 2.20. Update it on the Firmware screen."),
+    ("Agora clique na outra tecla do par com {}.", "Now click the key to pair with {}."),
+    ("Clique em duas teclas do desenho para criar um par.", "Click two keys in the drawing to make a pair."),
+    ("Criar A + D e W + S", "Add A + D and W + S"),
+    ("Proibido no osu! e nos servidores oficiais do CS2. Veja a regra de cada jogo e deixe em um perfil só para ele.", "Not allowed in osu! or on official CS2 servers. Check each game's rules, and keep it in a profile of its own."),
+    ("Pares deste perfil", "Pairs in this profile"),
+    ("Nenhum. As teclas funcionam cada uma por si.", "None. Every key works on its own."),
+    ("Com as duas apertadas, vale", "With both held, send"),
+    ("Crie ou escolha um par para mudar a regra dele.", "Add or choose a pair to change its rule."),
+    ("A última apertada", "The last one pressed"),
+    ("A mais funda", "The deepest one"),
+    ("Sempre {}", "Always {}"),
+    ("Nenhuma das duas", "Neither"),
+    ("Snap tap: ao soltar a última, a outra volta.", "Snap tap: release the last and the other returns."),
+    ("A que está mais embaixo, a cada instante.", "Whichever is further down at each moment."),
+    ("Não importa qual veio antes.", "No matter which came first."),
+    ("Uma cancela a outra.", "One cancels the other."),
+
     // Atuação e deadzones
     ("Distância que a tecla precisa descer para ser acionada.", "How far the key has to travel before it registers."),
     ("Define a que profundidade as teclas selecionadas são acionadas.", "Sets how deep the selected keys must go to register."),
@@ -226,7 +252,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("TECLA", "KEY"),
     ("TECLAS", "KEYS"),
     ("Sensibilidade", "Sensitivity"),
-    ("Quanto menor a distância, mais cedo a tecla reage.", "The shorter the distance, the sooner the key reacts."),
+    ("Quanto menor a distância, mais cedo a tecla reage. No começo do curso, abaixo de uns 0,15 mm, quem decide é o ruído do sensor.", "The shorter the distance, the sooner the key reacts. Near the top of the travel, below about 0.15 mm, sensor noise sets the limit."),
     ("Usa uma sensibilidade para apertar e outra para soltar.", "Uses one sensitivity for pressing and another for releasing."),
     ("Separar apertar e soltar", "Separate press and release"),
     ("APERTAR", "PRESS"),
@@ -236,9 +262,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("BAIXA", "LOW"),
     ("RT Contínuo", "Continuous RT"),
     ("Ligado, o Rapid Trigger só termina quando a tecla é solta por completo. Desligado, termina no ponto de atuação.", "When on, Rapid Trigger only ends when the key is fully released. When off, it ends at the actuation point."),
-    ("Reage à velocidade do dedo e mede o ruído de cada tecla. A sensibilidade pode descer até 0,05 mm.", "Reacts to finger speed and measures each key's noise. Sensitivity can go down to 0.05 mm."),
-    ("Sem folga, como um pedal direct drive: acompanha a velocidade do dedo e conta toques mais curtos.", "No slack, like a direct drive pedal: it follows your finger speed and counts shorter strokes."),
-    ("Precisa do firmware 1.06. Atualize na tela Firmware.", "Needs firmware 1.06. Update on the Firmware screen."),
     ("O firmware original não tem esta opção. Ela chega com o firmware novo.", "The original firmware does not have this option. It comes with the custom firmware."),
 
     // Configurações gerais
@@ -262,8 +285,6 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("Antitoque acidental", "Anti-mistouch"),
     ("Estabilidade do RT", "RT stability"),
     ("Próprio", "Custom"),
-    ("Aparece na tela Rapid Trigger.", "Shown on the Rapid Trigger screen."),
-    ("Ainda em teste. Ao desligar, as teclas deste perfil que usam o Direct Trigger voltam ao Rapid Trigger.", "Still being tested. When you turn it off, keys in this profile that use Direct Trigger go back to Rapid Trigger."),
     ("Vale só para este app. O teclado não muda.", "Only affects this app. The keyboard does not change."),
 
     // Perfis
@@ -473,6 +494,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("Perfil 4", "Profile 4"),
     ("Trava Win", "Win Lock"),
     ("Luz", "Light"),
+    ("Digitar", "Typing"),
     ("Luz +", "Light +"),
     ("Luz -", "Light -"),
     ("Vel. +", "Speed +"),

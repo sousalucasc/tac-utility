@@ -7,6 +7,7 @@ mod keyboard;
 mod lang;
 mod light;
 mod motion;
+mod pairs;
 mod profiles;
 mod remap;
 mod screens;

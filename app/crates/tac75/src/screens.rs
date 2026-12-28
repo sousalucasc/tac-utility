@@ -1,7 +1,7 @@
 //! Conteúdo de cada tela, abaixo do teclado.
 
 use gpui::{div, prelude::*, px, relative, ClickEvent, Context, Div, Stateful};
-use model::{KeySettings, KEYS, SWITCHES};
+use model::{Binding, KeySettings, Layer, KEYS, SWITCHES};
 
 use device::Firmware;
 
@@ -21,10 +21,7 @@ const RAPID_HELP: &str =
 const CONTINUOUS_HELP: &str =
     "Ligado, o Rapid Trigger só termina quando a tecla é solta por completo. Desligado, termina no ponto de atuação.";
 const SPLIT_HELP: &str = "Usa uma sensibilidade para apertar e outra para soltar.";
-const EXPERIMENTAL_HELP: &str =
-    "Ainda em teste. Ao desligar, as teclas deste perfil que usam o Direct Trigger voltam ao Rapid Trigger.";
-const DIRECT_HELP: &str =
-    "Reage à velocidade do dedo e mede o ruído de cada tecla. A sensibilidade pode descer até 0,05 mm.";
+const SENSITIVITY_HELP: &str = "Quanto menor a distância, mais cedo a tecla reage. No começo do curso, abaixo de uns 0,15 mm, quem decide é o ruído do sensor.";
 const DEADZONE_HELP: &str = "Faixas no começo e no fim do curso em que pequenos movimentos são ignorados.";
 
 fn row() -> Div {
@@ -52,6 +49,7 @@ impl Studio {
             Page::Remap => self.remap_screen(cx),
             Page::Firmware => self.firmware(cx),
             Page::Rgb => self.light_screen(cx),
+            Page::Advanced => self.pairs_screen(cx),
             page => planned(page),
         }
     }
@@ -318,23 +316,27 @@ impl Studio {
                             .child(label(tr("ATIVO EM")))
                             .child(label(active.to_string()).text_color(t::accent()))
                             .child(label(if active == 1 { tr("TECLA") } else { tr("TECLAS") })),
-                    ),
+                    )
+                    .child(div().flex_1())
+                    .children(self.typing_shortcut().map(|key| {
+                        notice(trf(
+                            "Fn + {} liga o modo digitação: sem Rapid Trigger nem Snap Tap até você apertar de novo. O LED do Scroll Lock acende.",
+                            &[&key],
+                        ))
+                    })),
             ))
             .child(self.selectable(
                 column()
-                    .child(card_title(tr("Sensibilidade"), Some(tr("Quanto menor a distância, mais cedo a tecla reage.")), None))
+                    .child(card_title(tr("Sensibilidade"), Some(tr(SENSITIVITY_HELP)), None))
                     .child(self.sensitivity(cx)),
             ))
-            .child(if self.shows_direct() {
-                let half = |card: Div| card.h(px(172.)).flex_none();
-                column()
-                    .flex_1()
-                    .gap(px(16.))
-                    .child(half(self.continuous(on, cx)))
-                    .child(half(self.direct_trigger(on, cx)))
-            } else {
-                self.continuous(on, cx)
-            })
+            .child(self.continuous(on, cx))
+    }
+
+    /// Tecla que, com Fn, liga o modo digitação.
+    fn typing_shortcut(&self) -> Option<String> {
+        let at = self.profile.settings.map(Layer::Fn).iter().position(|b| *b == Binding::TYPING)?;
+        Some(name(KEYS[at].label))
     }
 
     /// Cartão com um interruptor que só vale com o Rapid Trigger ligado.
@@ -365,25 +367,6 @@ impl Studio {
             tr(CONTINUOUS_HELP)
         };
         self.rapid_option(on, card_title(tr("RT Contínuo"), None, Some(self.continuous_switch(cx))), about)
-    }
-
-    fn direct_trigger(&self, on: bool, cx: &mut Context<Self>) -> Div {
-        let live = on && self.has_direct() && self.can_edit();
-        let direct = self.common(|k| k.direct) == Some(true);
-        let switch = self.switch("direct", direct, live, !live).debug_selector(|| "direct".into()).when(live, |el| {
-            el.on_click(cx.listener(move |this, _, _, cx| {
-                this.change_selected(|k| k.direct = !direct);
-                cx.notify();
-            }))
-        });
-        let about = if self.is_akko() {
-            tr("O firmware original não tem esta opção. Ela chega com o firmware novo.")
-        } else if !self.has_direct() {
-            tr("Precisa do firmware 1.06. Atualize na tela Firmware.")
-        } else {
-            tr("Sem folga, como um pedal direct drive: acompanha a velocidade do dedo e conta toques mais curtos.")
-        };
-        self.rapid_option(on, card_title("Direct Trigger", Some(tr(DIRECT_HELP)), Some(switch)), about)
     }
 
     fn switch_name(&self) -> String {
@@ -752,35 +735,7 @@ fn step(number: u8, name: &'static str) -> Div {
 impl Studio {
     /// O que vale para o app, e não para o teclado.
     fn app_options(&self, cx: &mut Context<Self>) -> Div {
-        column()
-            .flex_none()
-            .w(px(240.))
-            .gap(px(16.))
-            .child(language_card(cx).h(px(184.)))
-            .child(self.experimental_card(cx).h(px(160.)))
-    }
-
-    fn experimental_card(&self, cx: &mut Context<Self>) -> Div {
-        let on = self.is_experimental();
-        let switch = self.switch("experimental", on, true, false).debug_selector(|| "experimental".into()).on_click(
-            cx.listener(move |this, _, _, cx| {
-                this.set_experimental(!on);
-                cx.notify();
-            }),
-        );
-        card()
-            .flex_none()
-            .child(card_title("Experimental", Some(tr(EXPERIMENTAL_HELP)), None))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .mb(px(8.))
-                    .child(text("Direct Trigger", 14.).font_weight(t::SEMIBOLD))
-                    .child(switch),
-            )
-            .child(text(tr("Aparece na tela Rapid Trigger."), 13.).text_color(t::text_muted()))
+        column().flex_none().w(px(240.)).gap(px(16.)).child(language_card(cx))
     }
 }
 

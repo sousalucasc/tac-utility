@@ -6,7 +6,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use model::{Binding, KeySettings, Layer, Map, Settings, GENERIC_SWITCH, KEYS, SWITCHES};
+use model::{
+    socd::without_repeats, Binding, KeySettings, Layer, Map, Rule, Settings, Socd, GENERIC_SWITCH, KEYS, SWITCHES,
+};
 
 use crate::Snapshot;
 
@@ -16,6 +18,8 @@ const NO_SPACER: &str = "slot,atuacao_um,rapid_trigger,aperta_um,solta_um,topo_u
 /// Do firmware da Akko, que não tem contínuo nem diz o switch.
 const AKKO_HEADER: &str = "slot,atuacao_um,rapid_trigger,aperta_um,solta_um,topo_um,fundo_um";
 const MAP_HEADER: &str = "camada,slot,tipo,a,b,c";
+/// Do firmware próprio, a partir da 2.1.
+const SOCD_HEADER: &str = "socd,slot,slot";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Backup {
@@ -101,8 +105,7 @@ fn create(dir: &Path, name: &str, note: &str, settings: &Settings, own: bool) ->
     // O firmware da Akko não sabe o switch: quem importa usa o que já tiver.
     let mut text = format!("# TAC75 HE, {note}\n{}\n", if own { HEADER } else { AKKO_HEADER });
     for (key, k) in KEYS.iter().zip(&settings.keys) {
-        // 2 é o Direct Trigger.
-        let rt = k.rapid_trigger as u8 + k.is_direct() as u8;
+        let rt = k.rapid_trigger as u8;
         let release = if k.split { k.release } else { k.press };
         text += &format!(
             "{},{},{rt},{},{release},{},{}",
@@ -118,6 +121,13 @@ fn create(dir: &Path, name: &str, note: &str, settings: &Settings, own: bool) ->
     for (n, layer) in Layer::ALL.into_iter().enumerate() {
         for (key, Binding([a, b, c, d])) in KEYS.iter().zip(settings.map(layer)) {
             text += &format!("{n},{},{a},{b},{c},{d}\n", key.slot);
+        }
+    }
+    if own {
+        text += SOCD_HEADER;
+        text += "\n";
+        for Socd { keys: [a, b], rule } in &settings.socd {
+            text += &format!("{},{},{}\n", *rule as u8, KEYS[*a].slot, KEYS[*b].slot);
         }
     }
     for attempt in 0..100 {
@@ -138,12 +148,17 @@ fn create(dir: &Path, name: &str, note: &str, settings: &Settings, own: bool) ->
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
-/// Arquivos antigos não têm os mapas de teclas; `current` completa o que falta.
+/// Arquivos antigos não têm os mapas de teclas nem os pares; `current` completa o
+/// que falta.
 pub fn load(path: &Path, current: Option<&Settings>) -> Option<Backup> {
     let text = fs::read_to_string(path).ok()?;
+    let (text, pairs) = match text.split_once(SOCD_HEADER) {
+        Some((text, pairs)) => (text, Some(pairs)),
+        None => (text.as_str(), None),
+    };
     let (travel, maps) = match text.split_once(MAP_HEADER) {
         Some((travel, maps)) => (travel, Some(maps)),
-        None => (text.as_str(), None),
+        None => (text, None),
     };
     let mut lines = travel.lines().skip(1);
     let header = lines.next()?;
@@ -171,8 +186,8 @@ pub fn load(path: &Path, current: Option<&Settings>) -> Option<Backup> {
         };
         let read = KeySettings {
             actuation,
+            // Até o TEC 0.7, 2 era o Direct Trigger.
             rapid_trigger: rt > 0,
-            direct: rt == 2,
             split: press != release,
             press,
             release,
@@ -206,7 +221,18 @@ pub fn load(path: &Path, current: Option<&Settings>) -> Option<Backup> {
             [current.main, current.fn_layer]
         }
     };
-    let settings = Settings { keys: keys.try_into().ok()?, main, fn_layer };
+    let socd = match pairs {
+        Some(pairs) => {
+            let read = pairs.lines().skip(1).map(|line| {
+                let [rule, a, b] = numbers(line)?[..] else { return None };
+                Some(Socd { keys: [index(a)?, index(b)?], rule: *Rule::ALL.get(rule as usize)? })
+            });
+            let read = read.collect::<Option<Vec<_>>>()?;
+            (without_repeats(&read) == read).then_some(read)?
+        }
+        None => current.map_or(Vec::new(), |c| c.socd.clone()),
+    };
+    let settings = Settings { keys: keys.try_into().ok()?, main, fn_layer, socd };
     Some(Backup { path: path.to_owned(), settings: Box::new(settings) })
 }
 
