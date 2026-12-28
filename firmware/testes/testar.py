@@ -597,6 +597,33 @@ def test_repouso_desce_sozinho():
     assert not board.keys_sent
 
 
+def test_dedo_tremendo_no_ponto_de_atuacao():
+    """Sem Rapid Trigger e com ele, parar o dedo no ponto de atuação é um toque só."""
+    board = ready(boot(new_flash()))
+    late(board)
+    board.rasters = 5
+    board.jitter = sensor_noise(4, 1.5)
+    m = KEYS["M"]
+    for actuation, rapid in ((1600, 0), (2000, 0), (2000, 1)):
+        config = struct.pack("<5H4B", actuation, 0, 150, 300, 300, rapid, 0, 9, 0)
+        assert board.command(131, 0, m, 1, *config)[0] == 131
+        at = 0
+        while key_state(board, m)[3] < actuation:
+            at += 4
+            board.adc[m] = REST + at
+            board.ticks(8, **REAL)
+        board.adc[m] = REST
+        board.ticks(40, **REAL)
+        board.keys_sent.clear()
+        move(board, m, REST + at, 15)
+        for i in range(400):
+            board.adc[m] = REST + at + round(4 * math.sin(i / 8))
+            board.tick(**REAL)
+        move(board, m, REST, 15)
+        board.ticks(40, **REAL)
+        assert [on for on, _ in board.keys_sent] == [True, False], (actuation, rapid, len(board.keys_sent))
+
+
 def direct(board, names, sensitivity=100):
     """Liga o Direct Trigger, com atuação no mínimo, no ritmo do teclado real."""
     for name in names:
@@ -1343,7 +1370,7 @@ def comes_from(version, light=(255, 255, 255, 0)):
     flash = new_flash()
     flash[CONFIRM - FLASH :] = zlib.decompress((Path(__file__).parent / f"memoria-{version}.z").read_bytes())
     board = ready(boot(flash))
-    assert board.command(0)[1:3] == b"\x10\x01"
+    assert board.command(0)[1:3] == b"\x11\x01"
     changed = struct.pack("<5H4B", 1230, 100, 200, 300, 250, 1, 1, 3, 0)
     for profile in range(4):
         for key in ("K", "Z"):

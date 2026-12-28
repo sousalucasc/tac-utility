@@ -5,6 +5,10 @@
 
 use crate::{KeySettings, Um};
 
+/// A tecla aciona no ponto de atuação e só volta ao repouso um pouco acima dele.
+/// Com um ponto só, um dedo tremendo ali vira vários toques.
+const REST_GAP: Um = 100;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Idle,
@@ -31,24 +35,19 @@ impl KeyEngine {
 
     /// Processa uma leitura e diz se a tecla está acionada.
     pub fn update(&mut self, depth: Um, s: &KeySettings, travel: Um) -> bool {
-        let ceiling = travel.saturating_sub(s.bottom_deadzone);
-        let pos = if depth <= s.top_deadzone { 0 } else { depth.min(ceiling) };
-
-        if !s.rapid_trigger {
-            self.phase = if pos >= s.actuation { Phase::Down } else { Phase::Idle };
-            self.extremum = pos;
-            return self.is_pressed();
-        }
-
-        let reset = if s.continuous { 0 } else { s.actuation };
+        let pos = depth.min(travel.saturating_sub(s.bottom_deadzone));
+        let acts = pos > s.actuation && pos > s.top_deadzone;
+        let point = s.actuation - REST_GAP.min(s.actuation / 2);
+        let reset = if s.rapid_trigger && s.continuous { point.min(s.top_deadzone) } else { point };
         let release = if s.split { s.release } else { s.press };
         match self.phase {
-            Phase::Idle if pos > s.actuation => self.go(Phase::Down, pos),
+            Phase::Idle if acts => self.go(Phase::Down, pos),
             Phase::Idle => {}
             _ if pos <= reset => self.go(Phase::Idle, pos),
+            _ if !s.rapid_trigger => {}
             Phase::Down if pos.saturating_add(release) < self.extremum => self.go(Phase::Up, pos),
             Phase::Down => self.extremum = self.extremum.max(pos),
-            Phase::Up if self.extremum.saturating_add(s.press) < pos => self.go(Phase::Down, pos),
+            Phase::Up if self.extremum.saturating_add(s.press) < pos && (s.continuous || acts) => self.go(Phase::Down, pos),
             Phase::Up => self.extremum = self.extremum.min(pos),
         }
         self.is_pressed()

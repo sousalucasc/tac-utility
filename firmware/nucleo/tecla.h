@@ -68,7 +68,7 @@ uint16_t switch_span(const curve_t *curve, const switch_t *sw, uint8_t spacer, u
 uint16_t key_depth(const curve_t *curve, const switch_t *sw, uint8_t spacer,
                    key_calibration_t calibration, uint16_t reading);
 
-// Posição usada pelo acionamento, já com as deadzones.
+// Posição usada pelo acionamento, já com a folga do fundo.
 uint16_t key_position(const trigger_config_t *config, uint16_t depth, uint16_t travel);
 
 // Profundidade para mostrar no app: dentro da folga, o curso inteiro.

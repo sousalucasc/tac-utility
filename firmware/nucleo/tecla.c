@@ -60,9 +60,22 @@ static uint16_t ceiling_of(const trigger_config_t *config, uint16_t travel) {
 
 uint16_t key_position(const trigger_config_t *config, uint16_t depth, uint16_t travel) {
   const uint16_t ceiling = ceiling_of(config, travel);
-  if (depth <= config->top_deadzone)
-    return 0;
   return depth < ceiling ? depth : ceiling;
+}
+
+// A tecla aciona no ponto de atuação e só volta ao repouso um pouco acima dele.
+// Com um ponto só, um dedo tremendo ali vira vários toques.
+#define REST_GAP 100
+
+static bool acts(const trigger_config_t *config, uint16_t position) {
+  return position > config->actuation && position > config->top_deadzone;
+}
+
+static bool rests(const trigger_config_t *config, uint16_t position) {
+  const uint16_t half = config->actuation / 2;
+  const uint16_t point = (uint16_t)(config->actuation - (half < REST_GAP ? half : REST_GAP));
+  const bool top = config->rapid_trigger && config->continuous && config->top_deadzone < point;
+  return position <= (top ? config->top_deadzone : point);
 }
 
 uint16_t key_shown(const trigger_config_t *config, uint16_t depth, uint16_t travel) {
@@ -78,13 +91,12 @@ static bool go(trigger_state_t *state, uint8_t phase, uint16_t position) {
 bool key_update(trigger_state_t *state, const trigger_config_t *config, uint16_t depth, uint16_t travel) {
   const uint16_t position = key_position(config, depth, travel);
 
-  if (!config->rapid_trigger)
-    return go(state, position >= config->actuation ? DOWN : IDLE, position);
-
   if (state->phase == IDLE)
-    return position > config->actuation && go(state, DOWN, position);
-  if (position <= (config->continuous ? 0 : config->actuation))
+    return acts(config, position) && go(state, DOWN, position);
+  if (rests(config, position))
     return go(state, IDLE, position);
+  if (!config->rapid_trigger)
+    return state->phase == DOWN;
 
   if (state->phase == DOWN) {
     if ((uint32_t)position + config->release < state->extremum)
@@ -93,7 +105,7 @@ bool key_update(trigger_state_t *state, const trigger_config_t *config, uint16_t
       state->extremum = position;
     return true;
   }
-  if ((uint32_t)state->extremum + config->press < position)
+  if ((uint32_t)state->extremum + config->press < position && (config->continuous || acts(config, position)))
     return go(state, DOWN, position);
   if (position < state->extremum)
     state->extremum = position;
@@ -169,8 +181,8 @@ bool key_update_direct(trigger_state_t *state, direct_t *direct, const trigger_c
     direct->mask--;
 
   if (state->phase == IDLE)
-    return position > config->actuation && direct_go(state, direct, DOWN, position);
-  if (position <= (config->continuous ? 0 : config->actuation))
+    return acts(config, position) && direct_go(state, direct, DOWN, position);
+  if (rests(config, position))
     return go(state, IDLE, position);
 
   if (state->phase == DOWN) {
@@ -180,7 +192,8 @@ bool key_update_direct(trigger_state_t *state, direct_t *direct, const trigger_c
       state->extremum = position;
     return true;
   }
-  if (state->extremum + direct_need(direct, config->press, lead, margin) <= position)
+  if (state->extremum + direct_need(direct, config->press, lead, margin) <= position &&
+      (config->continuous || acts(config, position)))
     return direct_go(state, direct, DOWN, position);
   if (position < state->extremum)
     state->extremum = position;

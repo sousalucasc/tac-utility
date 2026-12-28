@@ -76,6 +76,29 @@ fn oscilar_na_folga_nunca_solta_em_nenhuma_velocidade() {
     }
 }
 
+/// Um dedo parado no ponto de atuação treme, e o sensor tem ruído.
+#[test]
+fn tremer_no_ponto_de_atuacao_e_um_toque_so() {
+    for actuation in [100, 200, 400, 1600, 2000] {
+        for (rapid_trigger, continuous) in [(false, false), (true, false), (true, true)] {
+            for top_deadzone in [0, 200.min(actuation)] {
+                let c = Config { actuation, top_deadzone, rapid_trigger, continuous, ..config() };
+                let (mut state, mut was, mut changes) = (State::default(), false, 0);
+                let shake = 40.min(actuation as i32 / 2 - 10);
+                let mut feel = |depth: i32| {
+                    let now = state.update(&c, depth.max(0) as u16, 4000);
+                    changes += (now != was) as u32;
+                    was = now;
+                };
+                (0..actuation as i32).for_each(&mut feel);
+                (0..2000).for_each(|i| feel(actuation as i32 + (i * 37) % (2 * shake + 1) - shake));
+                (0..=actuation as i32).rev().for_each(&mut feel);
+                assert_eq!(changes, 2, "{c:?}");
+            }
+        }
+    }
+}
+
 /// O app simula o firmware com `KeyEngine`; os dois precisam concordar sempre.
 #[test]
 fn igual_ao_simulador_do_app() {

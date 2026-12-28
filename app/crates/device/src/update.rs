@@ -53,7 +53,7 @@ impl std::fmt::Debug for Image {
 
 impl Image {
     /// Versão do firmware que vem com o app.
-    pub const OWN_VERSION: u16 = 0x0110;
+    pub const OWN_VERSION: u16 = 0x0111;
 
     pub fn own() -> Self {
         let bytes = include_bytes!("../../../../firmware/pronto/tac75he.bin");
