@@ -150,24 +150,44 @@ uint16_t direct_filter(direct_t *direct, uint16_t reading, bool resting) {
   return (uint16_t)((direct->value + 128) >> 8);
 }
 
+void direct_restart(direct_t *direct, uint16_t reading) {
+  if (!direct->started) {
+    direct_filter(direct, reading, false);
+    return;
+  }
+  direct->last[0] = direct->last[1] = reading;
+  direct->value = (uint32_t)reading << 8;
+}
+
+bool direct_is_settled(const direct_t *direct) { return direct->trail < 256; }
+
 uint16_t direct_margin(const direct_t *direct) { return (uint16_t)((4u * direct->noise + 255) >> 8); }
 
 // Menor sensibilidade do Direct Trigger, com o dedo rápido, em µm
 #define DIRECT_LEAST 40
-// Leituras até o limiar voltar ao normal depois de um toque, uns 8 ms. Um dedo
+// Leituras até o limiar voltar ao normal depois de um toque, uns 10 ms. Um dedo
 // não vai e volta nesse tempo.
-#define DIRECT_MASK 43
+#define DIRECT_MASK 46
+#define DIRECT_MASK_QUICK 115
+// Quanto o rastro anda por leitura, em 1/60 da distância. Dá o mesmo tempo nos dois
+// ritmos.
+#define DIRECT_TRAIL 15
+#define DIRECT_TRAIL_QUICK 6
+
+static uint8_t direct_mask(const direct_t *direct) {
+  return direct->quick ? DIRECT_MASK_QUICK : DIRECT_MASK;
+}
 
 // Devagar, exige o ajuste. Quanto mais o dedo corre no sentido certo (`lead`),
 // menos exige. Velocidade menor que o ruído não conta.
 static uint32_t direct_need(const direct_t *direct, uint16_t setting, int32_t lead, uint16_t margin) {
   const int32_t least = margin > DIRECT_LEAST ? margin : DIRECT_LEAST;
   const int32_t need = lead > margin / 2 ? setting - 2 * (lead - margin / 2) : setting;
-  return (uint32_t)(need > least ? need : least) + (uint32_t)setting * direct->mask / DIRECT_MASK;
+  return (uint32_t)(need > least ? need : least) + (uint32_t)setting * direct->mask / direct_mask(direct);
 }
 
 static bool direct_go(trigger_state_t *state, direct_t *direct, uint8_t phase, uint16_t position) {
-  direct->mask = DIRECT_MASK;
+  direct->mask = direct_mask(direct);
   return go(state, phase, position);
 }
 
@@ -176,7 +196,9 @@ bool key_update_direct(trigger_state_t *state, direct_t *direct, const trigger_c
   const uint16_t position = key_position(config, depth, travel);
   // Positivo descendo, negativo subindo
   const int32_t lead = (int32_t)depth - (int32_t)(direct->trail >> 8);
-  direct->trail = (uint32_t)((int32_t)direct->trail + (((int32_t)depth << 8) - (int32_t)direct->trail) / 4);
+  direct->trail = (uint32_t)((int32_t)direct->trail +
+                             (((int32_t)depth << 8) - (int32_t)direct->trail) / 60 *
+                                 (direct->quick ? DIRECT_TRAIL_QUICK : DIRECT_TRAIL));
   if (direct->mask)
     direct->mask--;
 
@@ -199,6 +221,18 @@ bool key_update_direct(trigger_state_t *state, direct_t *direct, const trigger_c
     state->extremum = position;
   return false;
 }
+
+bool key_update_light(trigger_state_t *state, const trigger_config_t *config, uint16_t depth,
+                      uint16_t travel, uint16_t margin) {
+  if (!config->rapid_trigger || (margin <= config->press && margin <= config->release))
+    return key_update(state, config, depth, travel);
+  trigger_config_t safe = *config;
+  safe.press = safe.press > margin ? safe.press : margin;
+  safe.release = safe.release > margin ? safe.release : margin;
+  return key_update(state, &safe, depth, travel);
+}
+
+bool key_is_idle(const trigger_state_t *state) { return state->phase == IDLE; }
 
 bool key_is_down(const trigger_state_t *state) { return state->phase == DOWN; }
 

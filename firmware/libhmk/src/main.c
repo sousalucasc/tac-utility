@@ -52,6 +52,8 @@ int main(void) {
 
   tud_init(BOARD_TUD_RHPORT);
 
+  uint32_t layout_tick = 0;
+
   while (1) {
     guard_task();
     tud_task();
@@ -59,8 +61,13 @@ int main(void) {
     command_task();
     analog_task();
     matrix_scan();
-    layout_task();
-    xinput_task();
+    // Passar pelas 90 posições custa mais que ler os sensores. Só na hora em que uma
+    // tecla muda e a cada milissegundo, que é o ritmo das funções com tempo.
+    if (matrix_take_change() || timer_read() != layout_tick) {
+      layout_tick = timer_read();
+      layout_task();
+      xinput_task();
+    }
     light_task();
   }
 

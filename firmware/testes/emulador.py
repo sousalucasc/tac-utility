@@ -5,6 +5,7 @@ chamadas diretas a `command_enqueue`.
 """
 
 import csv
+import os
 import struct
 import subprocess
 from pathlib import Path
@@ -13,7 +14,7 @@ from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_MCLASS, UC_MODE_THUMB, UC
 from unicorn.arm_const import *
 
 ROOT = Path(__file__).resolve().parents[2]
-BUILD = ROOT / "firmware/libhmk/.pio/build/tac75he"
+BUILD = Path(os.environ.get("TAC75_BUILD", ROOT / "firmware/libhmk/.pio/build/tac75he"))
 OFFICIAL = ROOT / "tac75-specs/firmware-oficial/2782_v502.bin"
 NM = ROOT / ".ferramentas/pio/packages/toolchain-gccarmnoneeabi/bin/arm-none-eabi-nm.exe"
 HEADER = b"AT32F405 8KMKB  ".ljust(512, b"\0")
@@ -30,7 +31,8 @@ SAVED = [UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_
 
 def symbols():
     out = subprocess.run([NM, BUILD / "firmware.elf"], capture_output=True, text=True, check=True).stdout
-    return {p[2]: int(p[0], 16) for p in (line.split() for line in out.splitlines()) if len(p) == 3}
+    # Variáveis dentro de funções ganham um número no fim do nome.
+    return {p[2].split(".")[0]: int(p[0], 16) for p in (line.split() for line in out.splitlines()) if len(p) == 3}
 
 
 def calibration():
@@ -81,11 +83,12 @@ class Board:
         self.fed = 0
         self.now = 0
         self.crc = 0xFFFFFFFF
-        self.row = 0
         # O teclado faz umas 5 varreduras por milissegundo. Uma só é mais rápida de
         # simular, e basta para quase tudo.
-        self.rasters = 1
+        self.rasters = 4
         self.jitter = lambda: 0
+        self.rows_read = []
+        self.real_scan = False
         self.errors, self.touched = [], set()
         self.unlocked, self.programming, self.before = False, False, None
         self.adc = [0] * 90
@@ -290,27 +293,52 @@ class Board:
     def tick(self, instructions=60_000):
         """Um milissegundo: o programa anda, e as interrupções chegam."""
         for part in range(self.rasters):
-            self.run(self.pc, 0, count=instructions // self.rasters)
-            self.pc = self.uc.reg_read(UC_ARM_REG_PC)
-            if part:
-                self.read_sensors()
-        self.now += 1
-        if self.regs.get(0xE000E010, 0) & 1:
-            self.call("SysTick_Handler")
-        self.read_sensors()
+            priority = self.byte("adc_priority")
+            steps = 1 if priority > 5 or self.real_scan else 3
+            for step in range(steps):
+                self.run(self.pc, 0, count=instructions // self.rasters // steps)
+                self.pc = self.uc.reg_read(UC_ARM_REG_PC)
+                if step < steps - 1:
+                    self.read_rows([priority])
+            if part == self.rasters - 1:
+                self.now += 1
+                if self.regs.get(0xE000E010, 0) & 1:
+                    self.call("SysTick_Handler")
+            self.read_sensors()
         if self.watchdog and self.now - self.fed > 6500:
             self.reset = True
             raise Reset
 
     def read_sensors(self):
-        """Uma varredura das 6 linhas. `jitter` é o ruído de cada leitura."""
+        """Uma volta dos sensores. `jitter` é o ruído de cada leitura.
+
+        Com `real_scan`, quem escolhe as linhas é a interrupção do firmware. Sem ele,
+        o resultado dela é posto direto na memória, que é bem mais rápido.
+        """
         if not self.regs.get(0x40026008, 0) & 1:  # DMA desligado
             return
-        for _ in range(6):
-            values = [4095 - min(4095, max(0, self.adc[self.row * 15 + i] + self.jitter())) for i in range(15)]
-            self.uc.mem_write(self.sym["adc_buffer"], struct.pack("<15H", *values))
+        cycle = self.byte("adc_cycle")
+        if not self.real_scan and self.byte("adc_initialized"):
+            self.read_rows(range(6))
+            self.uc.mem_write(self.sym["adc_cycle"], bytes([cycle + 1 & 0xFF]))
+            return
+        while self.byte("adc_cycle") == cycle:
+            row = self.byte("current_mux_channel")
+            self.uc.mem_write(self.sym["adc_buffer"], self.sampled(row))
             self.call("DMA1_Channel1_IRQHandler")
-            self.row = (self.row + 1) % 6
+            self.rows_read.append(row)
+
+    def sampled(self, row):
+        values = [4095 - min(4095, max(0, v + self.jitter())) for v in self.adc[row * 15 : row * 15 + 15]]
+        return struct.pack("<15H", *values)
+
+    def read_rows(self, rows):
+        if not self.byte("adc_initialized"):
+            return
+        for row in rows:
+            self.uc.mem_write(self.sym["adc_values"] + row * 30, self.sampled(row))
+            at = self.sym["adc_sequence"] + row
+            self.uc.mem_write(at, bytes([self.uc.mem_read(at, 1)[0] + 1 & 0xFF]))
 
     def ticks(self, n, **kw):
         for _ in range(n):
@@ -318,6 +346,9 @@ class Board:
 
     def off(self):
         self.flash[:] = self.uc.mem_read(FLASH, FLASH_SIZE)
+
+    def byte(self, name):
+        return self.uc.mem_read(self.sym[name], 1)[0]
 
     def word(self, name):
         return struct.unpack("<I", self.uc.mem_read(self.sym[name], 4))[0]

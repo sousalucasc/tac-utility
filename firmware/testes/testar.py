@@ -10,7 +10,7 @@ from pathlib import Path
 from random import Random
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
-from unicorn.arm_const import UC_ARM_REG_SP
+from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_SP
 
 from emulador import (
     APP,
@@ -645,7 +645,7 @@ def sensor_noise(seed, size):
 
 
 def test_direct_solta_antes():
-    """A mesma levantada de dedo, no Rapid Trigger e no Direct Trigger."""
+    """A mesma levantada de dedo: o Direct Trigger nunca solta depois do Rapid Trigger."""
     board = ready(boot(new_flash()))
     direct(board, "M")
     rapid = struct.pack("<5H4B", 100, 0, 150, 100, 100, 1, 1, 0, 0)
@@ -666,7 +666,7 @@ def test_direct_solta_antes():
         for key in both:
             if not key_state(board, key)[4]:
                 released.setdefault(key, ms)
-    assert released[both[0]] < released[both[1]], released
+    assert released[both[0]] <= released[both[1]] <= 8, released
 
 
 def test_direct_parado_nao_solta():
@@ -724,6 +724,174 @@ def test_direct_golpe_curto():
         board.adc[m] = REST + 330 - round(10 * (1 - math.cos(2 * math.pi * i / 100)))
         board.tick(**REAL)
     assert [on for on, _ in board.keys_sent] == [False, True] * 10, board.keys_sent
+
+
+def rapid(board, name, actuation=100, press=100, release=100, mode=1, continuous=1):
+    config = struct.pack("<5H4B", actuation, 0, 150, press, release, mode, continuous, 0, 0)
+    assert board.command(131, 0, KEYS[name], 1, *config)[0] == 131
+
+
+def test_varredura_com_linha_prioritaria():
+    """Aqui quem escolhe a linha é a interrupção do firmware, e não o teclado virtual."""
+    board = ready(boot(new_flash()))
+    late(board)
+    board.real_scan = True
+
+    def order(ms=12):
+        # A escolha olha uma linha por ms, e pode ter começado antes do ajuste.
+        board.ticks(16)
+        board.rows_read.clear()
+        board.ticks(ms)
+        return list(board.rows_read)
+
+    def right_keys():
+        """Uma tecla de cada linha chega com o código dela, e só ela."""
+        for name in ("F5", "Backspace", "Tab", "Enter", "M", "Space"):
+            board.adc[KEYS[name]] = REST + SPAN
+            board.ticks(12)
+            pressed = {n for n, key in KEYS.items() if key_state(board, key)[4]}
+            assert pressed == {name}, (name, pressed)
+            board.adc[KEYS[name]] = REST
+            board.ticks(25)
+
+    rows = order()
+    assert board.byte("adc_priority") == 255, "sem Rapid Trigger, todas iguais"
+    assert all(b == (a + 1) % 6 for a, b in zip(rows, rows[1:])), rows[:12]
+    right_keys()
+
+    for name, row in (("M", 4), ("F5", 0), ("Space", 5)):
+        # Direct Trigger vale mais que Rapid Trigger.
+        rapid(board, name, mode=1 if name == "M" else 2)
+        rows = order()
+        assert board.byte("adc_priority") == row, name
+        start = rows.index(row)
+        assert all((r == row) == ((i - start) % 3 == 0) for i, r in enumerate(rows)), rows[:12]
+        others = [r for r in rows if r != row]
+        turn = [r for r in range(6) if r != row]
+        assert all(turn[(turn.index(a) + 1) % 5] == b for a, b in zip(others, others[1:])), others[:12]
+        right_keys()
+        if name != "M":
+            rapid(board, name, actuation=1600, mode=0)
+    # Trocar de perfil troca a linha: os outros não têm Rapid Trigger.
+    assert board.command(71, 1)[0] == 71
+    order()
+    assert board.byte("adc_priority") == 255
+
+
+def crossing(board, name, target, ms):
+    """Desce ou sobe em `ms` e diz quantos ms o envio demora depois de a leitura chegar ao ponto."""
+    k = KEYS[name]
+    start, sent, reached = board.adc[k], None, None
+    was = key_state(board, k)[4]
+    point = REST + 224 if target > start else REST + 215
+    for i in range(1, ms + 30):
+        board.adc[k] = round(start + (target - start) * min(1, i / ms))
+        if reached is None and (board.adc[k] >= point if target > start else board.adc[k] <= point):
+            reached = i
+        board.tick(**REAL)
+        if key_state(board, k)[4] != was:
+            return i - reached
+    raise AssertionError("não mudou")
+
+
+def test_filtro_rapido_nao_atrasa():
+    """Tecla comum em 2 mm: o envio sai junto com o dedo. Até a 1.20, uns 4 ms depois."""
+    board = ready(boot(new_flash()))
+    late(board)
+    rapid(board, "M", actuation=2000, mode=0, continuous=0)
+    set_key(board, "K", 9, actuation=2000)
+    board.jitter = sensor_noise(5, 2.5)
+    board.ticks(150, **REAL)
+    for _ in range(3):
+        down = crossing(board, "K", REST + 700, 12)
+        board.ticks(60, **REAL)
+        up = crossing(board, "K", REST, 12)
+        board.ticks(60, **REAL)
+        assert -2 <= down <= 1 and -2 <= up <= 2, (down, up)
+
+
+def test_rapid_trigger_parado_nao_repete():
+    """Sensibilidade mínima, segurando em várias profundidades, com o ruído do teclado."""
+    board = ready(boot(new_flash()))
+    late(board)
+    for name in "BNM":
+        rapid(board, name)
+    m = KEYS["M"]
+    board.jitter = sensor_noise(6, 2.5)
+    board.ticks(200, **REAL)
+    for depth in (60, 150, 300, 500, 640):
+        board.keys_sent.clear()
+        move(board, m, REST + depth, 8)
+        for i in range(200):
+            shared = 30 if i % 47 < 9 else 0
+            for key in KEYS.values():
+                board.adc[key] = REST + shared + (depth if key == m else 0)
+            board.tick(**REAL)
+        assert [on for on, _ in board.keys_sent] == [True], (depth, board.keys_sent)
+        for key in KEYS.values():
+            board.adc[key] = REST
+        board.ticks(30, **REAL)
+        assert [on for on, _ in board.keys_sent] == [True, False], (depth, board.keys_sent)
+
+
+def test_raspada_rapida_e_um_toque_so():
+    """A tecla pula, volta um pouco e fica: a leitura filtrada ainda nem viu o pulo."""
+    board = ready(boot(new_flash()))
+    late(board)
+    for name, mode in (("B", 1), ("M", 2)):
+        rapid(board, name, mode=mode, press=300, release=300)
+    board.ticks(200, **REAL)
+    for name in ("B", "M"):
+        k = KEYS[name]
+        for peak in (28, 34, 45):
+            board.keys_sent.clear()
+            for at in (peak, 18, 18):
+                board.adc[k] = REST + at
+                board.read_rows([4])
+                for _ in range(3):
+                    board.run(board.pc, 0, count=6_000)
+                    board.pc = board.uc.reg_read(UC_ARM_REG_PC)
+                    board.read_rows([4])
+            board.ticks(40, **REAL)
+            assert [on for on, _ in board.keys_sent] in ([True], []), (name, peak, board.keys_sent)
+            board.adc[k] = REST
+            board.ticks(40, **REAL)
+
+
+def test_solta_marca_zero():
+    """Um empurrão leve, menor que o que o app mostra, não deixa resto depois."""
+    board = ready(boot(new_flash()))
+    late(board)
+    k = KEYS["K"]
+    distance = lambda: board.uc.mem_read(board.word_address("key_matrix") + k * SIZE + 16, 1)[0]
+    for peak in (26, 30, 40, 80):
+        for speed in (1, 6):
+            move(board, k, REST + peak, speed)
+            board.ticks(4)
+            move(board, k, REST, speed)
+            board.ticks(60)
+            assert (distance(), key_state(board, k)[3:]) == (0, (0, 0)), (peak, speed)
+
+
+def test_balanco_depois_de_soltar():
+    """A tecla solta balança até 7 unidades, medido no teclado, e não aciona de novo."""
+    board = ready(boot(new_flash()))
+    late(board)
+    for name, mode in (("B", 1), ("N", 1), ("M", 2)):
+        rapid(board, name, mode=mode)
+    board.jitter = sensor_noise(7, 2)
+    board.ticks(200, **REAL)
+    for name in ("B", "M"):
+        k = KEYS[name]
+        for speed in (3, 8):
+            board.keys_sent.clear()
+            move(board, k, REST + 640, speed)
+            board.ticks(25, **REAL)
+            move(board, k, REST, speed)
+            for i in range(60):
+                board.adc[k] = REST + round(7 * math.exp(-i / 25) * math.sin(i * 0.9))
+                board.tick(**REAL)
+            assert [on for on, _ in board.keys_sent] == [True, False], (name, speed, board.keys_sent)
 
 
 def test_leituras_sem_filtro():
@@ -1097,7 +1265,7 @@ def held_through(key, others, times):
         while last != (last := leds(board)[0]) or board.uc.mem_read(SYM["supply_changing"], 1)[0]:
             board.ticks(60, instructions=20_000)
         board.pressing[code] = 0
-        board.ticks(400, instructions=20_000)
+        board.ticks(250)
         state = key_state(board, code)
         true = board.adc[code]
         assert not state[4], f"volta {turn}: {key} ficou presa, repouso {state[1]}, leitura {true}"
@@ -1443,7 +1611,7 @@ def comes_from(version, light=(255, 255, 255, 0)):
     flash = new_flash()
     flash[CONFIRM - FLASH :] = zlib.decompress((Path(__file__).parent / f"memoria-{version}.z").read_bytes())
     board = ready(boot(flash))
-    assert board.command(0)[1:3] == b"\x20\x01"
+    assert board.command(0)[1:3] == b"\x00\x02"
     changed = struct.pack("<5H4B", 1230, 100, 200, 300, 250, 1, 1, 3, 0)
     for profile in range(4):
         for key in ("K", "Z"):

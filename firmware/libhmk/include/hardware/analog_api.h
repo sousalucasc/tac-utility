@@ -122,3 +122,23 @@ uint16_t analog_read(uint8_t key);
  * @return Muda a cada leitura nova
  */
 uint8_t analog_sequence(uint8_t key);
+
+// Linhas lidas uma de cada vez
+#define ANALOG_ROWS (NUM_KEYS / ADC_NUM_MUX_INPUTS)
+#define ANALOG_NO_ROW 0xFF
+
+/**
+ * @brief Conta as voltas completas, em que todas as linhas foram lidas
+ *
+ * @return Muda a cada volta
+ */
+uint8_t analog_cycle(void);
+
+/**
+ * @brief Lê uma linha a cada 3 leituras, e as outras no tempo que sobra
+ *
+ * @param row Linha, ou `ANALOG_NO_ROW` para tratar todas igual
+ *
+ * @return None
+ */
+void analog_set_priority(uint8_t row);

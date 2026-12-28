@@ -96,13 +96,19 @@ typedef struct {
   // Leituras que faltam para o limiar voltar ao normal
   uint8_t mask;
   bool started;
-  // Última profundidade, para quem chama
-  uint16_t depth;
+  // A tecla é lida 2 a 3 vezes mais. O que é contado em leituras se ajusta.
+  bool quick;
 } direct_t;
 
 // Uma leitura nova, já sem o ruído comum. Devolve a filtrada. `resting` diz que
 // a tecla está solta: é quando o ruído dela é medido.
 uint16_t direct_filter(direct_t *direct, uint16_t reading, bool resting);
+
+// Recomeça de uma leitura vinda de outro lugar. O ruído medido continua valendo.
+void direct_restart(direct_t *direct, uint16_t reading);
+
+// Nada pendente: com a tecla parada no repouso, dá para pular a leitura.
+bool direct_is_settled(const direct_t *direct);
 
 // Unidades do sensor que ainda podem ser ruído.
 uint16_t direct_margin(const direct_t *direct);
@@ -111,6 +117,14 @@ uint16_t direct_margin(const direct_t *direct);
 // `direct_margin` vale em µm nesta profundidade.
 bool key_update_direct(trigger_state_t *state, direct_t *direct, const trigger_config_t *config,
                      uint16_t depth, uint16_t travel, uint16_t margin);
+
+// Rapid Trigger com a leitura leve: como `key_update`, mas nunca reage a menos
+// que `margin`, o ruído em µm nesta profundidade.
+bool key_update_light(trigger_state_t *state, const trigger_config_t *config, uint16_t depth,
+                      uint16_t travel, uint16_t margin);
+
+// A tecla está no repouso, sem Rapid Trigger em andamento?
+bool key_is_idle(const trigger_state_t *state);
 
 // A tecla estava acionada na última leitura?
 bool key_is_down(const trigger_state_t *state);

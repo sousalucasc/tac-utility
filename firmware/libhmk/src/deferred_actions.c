@@ -74,6 +74,10 @@ bool deferred_action_push(const deferred_action_t *action) {
   return true;
 }
 
+// O ajuste conta voltas do laço principal, que eram uns 0,25 ms. Agora a chamada é
+// uma vez por milissegundo.
+#define TICKS_PER_CALL 4
+
 void deferred_action_process(void) {
   static deferred_action_t buffer[MAX_DEFERRED_ACTIONS];
 
@@ -93,7 +97,7 @@ void deferred_action_process(void) {
     action->ticks = M_MIN(action->ticks, CURRENT_PROFILE.tick_rate);
     if (action->ticks > 0) {
       // Decrement the ticks and skip the action if it is not ready yet
-      action->ticks--;
+      action->ticks -= M_MIN(action->ticks, TICKS_PER_CALL);
       continue;
     }
     buffer[action_count++] = *action;

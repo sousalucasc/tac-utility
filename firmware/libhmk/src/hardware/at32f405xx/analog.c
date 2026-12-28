@@ -101,6 +101,12 @@ __attribute__((aligned(8))) static volatile uint16_t
 static volatile uint16_t adc_values[NUM_KEYS];
 // Leituras de cada linha. As posições seguem a matriz, linha por linha.
 static volatile uint8_t adc_sequence[1 << ADC_NUM_MUX_SELECT_PINS];
+static volatile uint8_t adc_cycle;
+static volatile uint8_t adc_priority = ANALOG_NO_ROW;
+
+_Static_assert(NUM_KEYS % ADC_NUM_MUX_INPUTS == 0 && ANALOG_ROWS == ADC_NUM_MUX_SELECT_PINS &&
+                   ANALOG_ROWS > 1,
+               "As posições precisam seguir a matriz, linha por linha");
 
 void analog_init(void) {
   // Enable peripheral clocks
@@ -239,6 +245,41 @@ uint16_t analog_read(uint8_t key) { return adc_values[key]; }
 
 uint8_t analog_sequence(uint8_t key) { return adc_sequence[key / ADC_NUM_MUX_INPUTS]; }
 
+uint8_t analog_cycle(void) { return adc_cycle; }
+
+void analog_set_priority(uint8_t row) { adc_priority = row; }
+
+// A linha prioritária volta a cada tantas leituras
+#define PRIORITY_EVERY 3
+
+/**
+ * @brief Pick the next row to read
+ *
+ * Só a interrupção chama. As outras linhas andam sempre em ordem, então trocar a
+ * prioridade no meio não pula nenhuma.
+ *
+ * @return Row
+ */
+static uint8_t analog_next_row(void) {
+  static uint8_t turn = 0;
+  static uint8_t other = 0;
+  const uint8_t priority = adc_priority;
+
+  if (++turn >= PRIORITY_EVERY) {
+    turn = 0;
+    if (priority < ANALOG_ROWS)
+      return priority;
+  }
+  do {
+    if (++other >= ANALOG_ROWS) {
+      other = 0;
+      adc_cycle++;
+      adc_initialized = true;
+    }
+  } while (other == priority);
+  return other;
+}
+
 //--------------------------------------------------------------------+
 // Interrupt Handlers
 //--------------------------------------------------------------------+
@@ -272,10 +313,7 @@ void DMA1_Channel1_IRQHandler(void) {
 #if ADC_NUM_MUX_INPUTS > 0
 #ifdef ADC_MUX_ONE_HOT
     // One-hot: advance through rows 0..N-1, driving exactly one select line high.
-    current_mux_channel++;
-    if (current_mux_channel >= ADC_NUM_MUX_SELECT_PINS)
-      current_mux_channel = 0;
-    adc_initialized |= (current_mux_channel == 0);
+    current_mux_channel = analog_next_row();
 
     for (uint32_t i = 0; i < ADC_NUM_MUX_SELECT_PINS; i++)
       gpio_bits_write(mux_select_ports[i], mux_select_pins[i],

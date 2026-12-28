@@ -98,7 +98,7 @@ pub struct Direct {
     noise: u16,
     mask: u8,
     started: bool,
-    depth: u16,
+    quick: bool,
 }
 
 impl Direct {

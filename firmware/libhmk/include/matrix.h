@@ -126,6 +126,13 @@ void matrix_recalibrate(bool reset_bottom_out_threshold);
 void matrix_scan(void);
 
 /**
+ * @brief Tell whether any key was pressed or released since the last call
+ *
+ * @return true if so
+ */
+bool matrix_take_change(void);
+
+/**
  * @brief Disable Rapid Trigger of a key
  *
  * This function is used by the advanced keys that override the Rapid Trigger

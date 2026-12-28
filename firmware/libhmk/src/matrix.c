@@ -67,9 +67,16 @@ static uint16_t matrix_bottom_out_value(uint8_t key, uint16_t rest_value) {
 
 uint16_t matrix_raw_reading(uint8_t key) { return matrix_analog_read(key); }
 
-// Direct Trigger: só as teclas nesse modo usam
+// Leitura leve de cada tecla: segue o dedo rápido sem atraso
 static direct_t directs[NUM_KEYS];
-static uint8_t direct_seen[NUM_KEYS];
+// Última leitura processada de cada linha
+static uint8_t row_seen[ANALOG_ROWS];
+static uint8_t priority_row = ANALOG_NO_ROW;
+// Tecla com Rapid Trigger: o ruído dela é medido o tempo todo
+static bool sensitive[NUM_KEYS];
+// Solta e parada, com tudo zerado: não há o que recalcular
+static bool settled[NUM_KEYS];
+static bool pressed_changed;
 
 // Bitmap for tracking which keys have Rapid Trigger disabled
 static bitmap_t rapid_trigger_disabled[] = MAKE_BITMAP(NUM_KEYS);
@@ -106,7 +113,9 @@ void matrix_recalibrate(bool reset_bottom_out_threshold) {
     key_matrix[i].trigger = (trigger_state_t){0};
     key_matrix[i].is_pressed = false;
     directs[i].started = false;
+    settled[i] = false;
   }
+  pressed_changed = true;
 
   // We only calibrate the rest value. The bottom-out value will be updated
   // during the scan process.
@@ -446,7 +455,8 @@ static int32_t matrix_median_offset(void) {
   return low;
 }
 
-// Quanto todas as teclas soltas subiram ou desceram juntas. É ruído da
+// Filtra uma leitura nova de cada tecla e diz quanto todas as teclas soltas subiram
+// ou desceram juntas. É ruído da
 // alimentação dos sensores: medido no teclado, 20 unidades em todas ao mesmo
 // tempo, o bastante para acionar uma tecla sensível.
 static int32_t matrix_common_noise(void) {
@@ -456,7 +466,8 @@ static int32_t matrix_common_noise(void) {
   int32_t still = 0;
   moving_count = 0;
   for (uint32_t i = 0; i < NUM_KEYS; i++) {
-    const key_state_t *key = &key_matrix[i];
+    key_state_t *const key = &key_matrix[i];
+    key->adc_filtered = matrix_filter((uint8_t)i);
     if (key->adc_filtered >= EMPTY_READING)
       continue;
     const int32_t offset = (int32_t)key->adc_filtered - key->adc_rest_value;
@@ -482,45 +493,45 @@ static int32_t matrix_common_noise(void) {
   return M_MAX(-COMMON_MAX, M_MIN(sum / count, COMMON_MAX));
 }
 
-// Média do que as teclas soltas saíram do repouso, sem filtro. Falso se houver
-// poucas para confiar.
-static bool matrix_raw_noise(uint32_t from, uint32_t to, int32_t least, int32_t *noise) {
-  int32_t sum = 0;
-  int32_t count = 0;
-  for (uint32_t i = from; i < to; i++) {
-    const int32_t reading = matrix_analog_read((uint8_t)i);
-    const int32_t offset = reading - key_matrix[i].adc_rest_value;
-    if (!key_matrix[i].moving && reading < EMPTY_READING && offset >= -2 * COMMON_MAX &&
-        offset <= 2 * COMMON_MAX) {
-      sum += offset;
-      count++;
-    }
+// Saiu do repouso? Decidido pela leitura filtrada, uma vez por volta dos sensores.
+static void matrix_gate(int32_t common) {
+  const uint16_t now = (uint16_t)timer_read();
+  for (uint32_t i = 0; i < NUM_KEYS; i++) {
+    key_state_t *const key = &key_matrix[i];
+    const int32_t offset = (int32_t)key->adc_filtered - common - key->adc_rest_value;
+    if (offset <= NOISE_GATE_NEAR)
+      near_tick[i] = now;
+    if (offset > NOISE_GATE_ON || (uint16_t)(now - near_tick[i]) > NOISE_GATE_HOLD)
+      key->moving = true;
+    else if (offset <= NOISE_GATE_OFF &&
+             directs[i].last[1] <= key->adc_rest_value + NOISE_GATE_NEAR)
+      // A leitura leve também precisa concordar: a filtrada chega depois dela.
+      key->moving = false;
   }
-  if (count < least)
-    return false;
-  *noise = sum / count;
-  return true;
 }
 
 // Teclas soltas na linha para confiar nela
 #define ROW_MIN_KEYS 6
+// Quantas bastam, em uma linha sem tecla sensível
+#define ROW_ENOUGH_KEYS 7
 
-// Leitura sem filtro e sem o ruído comum. As teclas de uma linha são lidas no
-// mesmo instante, então o ruído delas é o desta também.
-static uint16_t matrix_direct_reading(uint8_t key) {
-  const uint32_t row = (uint32_t)(key / ADC_NUM_MUX_INPUTS * ADC_NUM_MUX_INPUTS);
-  int32_t reading, noise;
-  uint8_t sequence;
-  do {
-    // Se chegar uma leitura nova no meio da conta, faz de novo.
-    sequence = analog_sequence(key);
-    reading = matrix_analog_read(key);
-    if (!matrix_raw_noise(row, row + ADC_NUM_MUX_INPUTS, ROW_MIN_KEYS, &noise) &&
-        !matrix_raw_noise(0, NUM_KEYS, COMMON_MIN_KEYS, &noise))
-      noise = 0;
-  } while (sequence != analog_sequence(key));
-  direct_seen[key] = sequence;
-  return (uint16_t)M_MAX(0, reading - noise);
+// Ruído de uma linha nesta leitura: quanto as teclas soltas dela saíram do repouso.
+// As teclas de uma linha são lidas juntas, então o ruído delas é o mesmo. A mediana
+// ignora um dedo que acabou de encostar e a vizinha que ele puxou.
+static int32_t matrix_row_noise(uint32_t first, const uint16_t *readings, uint32_t enough,
+                                int32_t common) {
+  int32_t offsets[ADC_NUM_MUX_INPUTS];
+  uint32_t count = 0;
+  for (uint32_t k = 0; k < ADC_NUM_MUX_INPUTS && count < enough; k++) {
+    if (key_matrix[first + k].moving || readings[k] >= EMPTY_READING)
+      continue;
+    const int32_t offset = (int32_t)readings[k] - key_matrix[first + k].adc_rest_value;
+    uint32_t at = count++;
+    for (; at > 0 && offsets[at - 1] > offset; at--)
+      offsets[at] = offsets[at - 1];
+    offsets[at] = offset;
+  }
+  return count >= ROW_MIN_KEYS ? offsets[count / 2] : common;
 }
 
 // Fundo em uso. Tirar um espaçador deixa o fundo antigo raso demais: até calibrar
@@ -594,30 +605,100 @@ static void matrix_save_learned(void) {
   }
 }
 
-void matrix_scan(void) {
-  const actuation_t *actuation_map = CURRENT_PROFILE.actuation_map;
-  for (uint32_t i = 0; i < NUM_KEYS; i++)
-    key_matrix[i].adc_filtered = matrix_filter((uint8_t)i);
-  const int32_t common = matrix_common_noise();
-  const uint16_t now = (uint16_t)timer_read();
+// Até este ponto de atuação, em micrômetros, a tecla conta mais na escolha
+#define PRIORITY_SHALLOW 500
 
-  for (uint32_t i = 0; i < NUM_KEYS; i++) {
-    key_state_t *key = &key_matrix[i];
+// Escolhe a linha lida mais vezes: a que tem mais teclas em Direct Trigger e, sem
+// nenhuma, em Rapid Trigger. Uma linha por milissegundo.
+static void matrix_choose_priority(void) {
+  static uint8_t row, best_row = ANALOG_NO_ROW;
+  static uint16_t best;
+  const actuation_t *const map = &CURRENT_PROFILE.actuation_map[row * ADC_NUM_MUX_INPUTS];
+  uint16_t score = 0;
+  for (uint32_t k = 0; k < ADC_NUM_MUX_INPUTS; k++) {
+    sensitive[(uint32_t)row * ADC_NUM_MUX_INPUTS + k] = map[k].rapid_trigger != TRIGGER_FIXED;
+    if (map[k].rapid_trigger == TRIGGER_DIRECT)
+      score += 100;
+    else if (map[k].rapid_trigger == TRIGGER_RAPID)
+      score += map[k].actuation <= PRIORITY_SHALLOW ? 2 : 1;
+  }
+  if (score > best) {
+    best = score;
+    best_row = row;
+  }
+  if (++row >= ANALOG_ROWS) {
+    if (best_row != priority_row) {
+      priority_row = best_row;
+      analog_set_priority(priority_row);
+    }
+    row = 0;
+    best = 0;
+    best_row = ANALOG_NO_ROW;
+  }
+}
+
+// Leitura nova de uma linha
+static void matrix_scan_row(uint8_t row, int32_t common) {
+  const uint32_t first = (uint32_t)row * ADC_NUM_MUX_INPUTS;
+  uint16_t readings[ADC_NUM_MUX_INPUTS];
+  uint8_t sequence;
+  do {
+    // Se chegar uma leitura nova no meio da cópia, copia de novo.
+    sequence = analog_sequence((uint8_t)first);
+    for (uint32_t k = 0; k < ADC_NUM_MUX_INPUTS; k++)
+      readings[k] = matrix_analog_read((uint8_t)(first + k));
+  } while (sequence != analog_sequence((uint8_t)first));
+  row_seen[row] = sequence;
+
+  bool precise = false;
+  for (uint32_t k = 0; k < ADC_NUM_MUX_INPUTS; k++)
+    precise = precise || sensitive[first + k];
+  const int32_t noise = matrix_row_noise(
+      first, readings, precise ? ADC_NUM_MUX_INPUTS : ROW_ENOUGH_KEYS, common);
+  const bool unsure = rest_starting || rest_resettling || supply_changing;
+  const bool quick = row == priority_row;
+  const actuation_t *const actuation_map = CURRENT_PROFILE.actuation_map;
+
+  for (uint32_t k = 0; k < ADC_NUM_MUX_INPUTS; k++) {
+    const uint32_t i = first + k;
+    key_state_t *const key = &key_matrix[i];
+    direct_t *const direct = &directs[i];
     const uint16_t reading = (uint16_t)M_MAX(0, (int32_t)key->adc_filtered - common);
+    const uint16_t raw = (uint16_t)M_MAX(0, (int32_t)readings[k] - noise);
+    const uint16_t rest = key->adc_rest_value;
 
-    const actuation_t *actuation = &actuation_map[i];
-    const switch_t *sw = matrix_switch(actuation);
+    // Com o repouso em dúvida, só a leitura filtrada serve.
+    const bool doubtful = unsure || rest_track[i].doubt;
+    uint16_t fast = reading;
+    direct->quick = quick;
+    if (doubtful) {
+      direct_restart(direct, reading);
+    } else if (settled[i] && !key->moving && !sensitive[i] && raw <= rest + NOISE_GATE_NEAR) {
+      // Tecla comum, solta: basta lembrar a leitura.
+      direct_restart(direct, raw);
+      continue;
+    } else {
+      fast = direct_filter(direct, raw, !key->moving);
+    }
+    if (fast > rest + NOISE_GATE_ON)
+      key->moving = true;
+
+    if (!key->moving) {
+      if (settled[i])
+        continue;
+      // A volta anterior já zerou tudo: daqui em diante, nada muda.
+      settled[i] = key->depth == 0 && key->distance == 0 && !key->is_pressed &&
+                   key_is_idle(&key->trigger) && direct_is_settled(direct);
+      if (settled[i])
+        continue;
+    }
+    settled[i] = false;
+
+    const actuation_t *const actuation = &actuation_map[i];
+    const switch_t *const sw = matrix_switch(actuation);
     const uint8_t spacer = matrix_spacer(actuation);
     const uint16_t travel = switch_travel(sw, spacer);
-    const uint16_t rest = key->adc_rest_value;
-    if (reading <= rest + NOISE_GATE_NEAR)
-      near_tick[i] = now;
-    if (reading > rest + NOISE_GATE_ON ||
-        (uint16_t)(now - near_tick[i]) > NOISE_GATE_HOLD)
-      key->moving = true;
-    else if (reading <= rest + NOISE_GATE_OFF)
-      key->moving = false;
-    const curve_t *curve = &curves[sw->curve];
+    const curve_t *const curve = &curves[sw->curve];
     const key_calibration_t calibration = {rest, matrix_bottom(actuation, key)};
     const trigger_config_t *config = matrix_config(actuation);
     trigger_config_t fixed;
@@ -627,25 +708,22 @@ void matrix_scan(void) {
       config = &fixed;
     }
 
-    direct_t *const direct = &directs[i];
-    uint16_t depth;
-    if (config->rapid_trigger != TRIGGER_DIRECT) {
-      direct->started = false;
-      depth = key->moving ? key_depth(curve, sw, spacer, calibration, reading) : 0;
-      key_update(&key->trigger, config, depth, travel);
-    } else if (!direct->started || direct_seen[i] != analog_sequence((uint8_t)i)) {
-      const uint16_t fast = direct_filter(direct, matrix_direct_reading((uint8_t)i),
-                                          !key->moving);
-      if (fast > rest + NOISE_GATE_ON)
-        key->moving = true;
-      depth = key->moving ? key_depth(curve, sw, spacer, calibration, fast) : 0;
+    // No repouso, o balanço da tecla solta não aciona.
+    const bool away = key->moving && (!key_is_idle(&key->trigger) || fast > rest + NOISE_GATE_NEAR);
+    const uint16_t depth = away ? key_depth(curve, sw, spacer, calibration, fast) : 0;
+    uint16_t margin = 0;
+    if (config->rapid_trigger) {
       const uint16_t noisy = key_depth(curve, sw, spacer, calibration,
                                        (uint16_t)(fast + direct_margin(direct)));
-      key_update_direct(&key->trigger, direct, config, depth, travel,
-                        noisy > depth ? (uint16_t)(noisy - depth) : 0);
-      direct->depth = depth;
+      margin = noisy > depth ? (uint16_t)(noisy - depth) : 0;
+    }
+    if (config->rapid_trigger == TRIGGER_DIRECT) {
+      key_update_direct(&key->trigger, direct, config, depth, travel, margin);
     } else {
-      depth = direct->depth;
+      // O rastro e a espera são só do Direct Trigger.
+      direct->trail = 0;
+      direct->mask = 0;
+      key_update_light(&key->trigger, config, depth, travel, margin);
     }
 
     // O valor mostrado só muda quando a tecla anda mais que o ruído. O acionamento
@@ -655,11 +733,50 @@ void matrix_scan(void) {
     if (change >= SHOWN_STEP || shown == 0 || shown == travel)
       key->depth = shown;
     key->distance = (uint8_t)((uint32_t)shown * 255 / travel);
-    key->is_pressed = key_is_down(&key->trigger) && !calibrating &&
-                      (!(rest_starting || rest_resettling || supply_changing ||
-                         rest_track[i].doubt) ||
-                       reading > key->adc_rest_value + REST_START_PRESS);
+    const bool is_pressed = key_is_down(&key->trigger) && !calibrating &&
+                            (!doubtful || reading > rest + REST_START_PRESS);
+    pressed_changed = pressed_changed || is_pressed != key->is_pressed;
+    key->is_pressed = is_pressed;
   }
+}
+
+bool matrix_take_change(void) {
+  const bool changed = pressed_changed;
+  pressed_changed = false;
+  return changed;
+}
+
+static void matrix_visit_row(uint32_t row, int32_t common) {
+  if (row < ANALOG_ROWS &&
+      analog_sequence((uint8_t)(row * ADC_NUM_MUX_INPUTS)) != row_seen[row])
+    matrix_scan_row((uint8_t)row, common);
+}
+
+void matrix_scan(void) {
+  static uint8_t cycle_seen;
+  static int32_t common;
+
+  // Quando uma tecla muda, volta na hora, para o toque ser enviado. O que faltou
+  // continua novo e fica para a próxima chamada.
+  matrix_visit_row(priority_row, common);
+  if (pressed_changed)
+    return;
+
+  const uint8_t cycle = analog_cycle();
+  if (cycle != cycle_seen) {
+    // Uma vez por volta dos sensores: assim o filtro não depende da velocidade do
+    // laço principal, e a linha prioritária não anda na frente das outras.
+    cycle_seen = cycle;
+    common = matrix_common_noise();
+    matrix_gate(common);
+  }
+  for (uint32_t row = 0; row < ANALOG_ROWS; row++) {
+    matrix_visit_row(priority_row, common);
+    matrix_visit_row(row, common);
+    if (pressed_changed)
+      return;
+  }
+
   if (calibrating) {
     matrix_calibration_task();
   } else if (timer_read() != rest_tick) {
@@ -669,6 +786,7 @@ void matrix_scan(void) {
       matrix_learn(common);
     if (learn_unsaved)
       matrix_save_learned();
+    matrix_choose_priority();
   }
 }
 
